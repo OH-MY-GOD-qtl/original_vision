@@ -16,6 +16,7 @@ Tracker::Tracker(const std::string &config_path)
     yaw_noise_ = yaml["track_yaw_noise"].as<double>();
     rotation_noise_ = yaml["track_rotation_noise"].as<double>();
     radius_ = yaml["armor_radius"].as<double>() / 1000.0; // 配置写 mm，算的时候用 m
+    radius_tolerance_ = yaml["armor_radius_tolerance"].as<double>() / 1000.0;
     armor_count_ = yaml["armor_count"].as<int>();
     max_lost_s_ = yaml["track_max_lost_ms"].as<double>() / 1000.0;
 }
@@ -70,6 +71,9 @@ std::optional<Target> Tracker::track(
     {
         if (!armor.solved)
             continue;
+        const Eigen::Vector3d offset = armor.xyz - x_.head<3>();
+        if (std::abs(std::hypot(offset.x(), offset.z()) - radius_) > radius_tolerance_)
+            continue; // 不在这台机器人的圆上，多半是另一台
         const double sq = (armor.xyz - predicted).squaredNorm();
         if (!nearest || sq < nearest_sq)
         {

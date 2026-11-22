@@ -14,8 +14,8 @@ min_lightbar_area: 50       # 灯条面积下限，像素²
 min_height_ratio: 0.7       # 两灯条高度 短/长 下限
 max_tilt_diff_deg: 10.0     # 两灯条倾角差 上限，度
 max_center_offset: 1.0      # 中心上下偏移/灯条高 上限
-min_armor_ratio: 0.5        # 两灯条间距/灯条高 下限
-max_armor_ratio: 4.0        # 两灯条间距/灯条高 上限
+min_armor_ratio: 1.5        # 两灯条间距/灯条高 下限
+max_armor_ratio: 3.5        # 两灯条间距/灯条高 上限
 
 # ---- 解算 ----
 # 内参来自 camera_calib，17 张，平均重投影误差 0.157 px
@@ -35,12 +35,13 @@ handeye_offset_mm: [-54.12, 8.00, 157.00]
 
 # ---- 跟踪 ----
 armor_radius: 200.0         # 装甲板到旋转中心的水平距离，mm，板子尺寸固定所以写死
+armor_radius_tolerance: 50.0 # 板到圆心的距离偏离 armor_radius 多少就不认，mm
 armor_count: 4              # 装甲板数量，相邻两块间隔 360/armor_count 度
 track_process_noise: 100.0  # 圆心过程噪声谱密度，越大越信观测、越跟得上机动
 track_measure_noise: 0.01   # 位置观测噪声方差，m²（0.01 约等于 10cm 标准差）
 track_yaw_noise: 0.01       # 板面角度观测噪声方差，rad²（0.01 约等于 5.7°）
 track_rotation_noise: 1.0   # 角速度谱密度，越大越跟得上急转
-track_max_lost_ms: 120.0    # 连续丢失多久后放弃，ms
+track_max_lost_ms: 1200.0    # 连续丢失多久后放弃，ms
 
 # ---- 瞄准 ----
 # 丢失目标后原位停留 lost_hold_ms，再按 return_deg_per_s 缓慢归零

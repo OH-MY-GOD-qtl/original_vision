@@ -42,6 +42,7 @@ class Tracker
     double yaw_noise_;      // 板面角度观测噪声方差，rad²
     double rotation_noise_; // 角速度谱密度，越大越跟得上急转
     double radius_;         // 装甲板到中心的水平距离，m，固定值
+    double radius_tolerance_; // 板到圆心的距离偏离 radius_ 多少就不认，m
     int armor_count_;       // 装甲板数量，相邻两块间隔 360°/armor_count
     double max_lost_s_;     // 连续丢失多久后放弃，s
 };
