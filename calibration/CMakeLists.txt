@@ -10,5 +10,9 @@ add_executable(capture capture.cpp)
 target_link_libraries(capture PRIVATE camera)
 set_target_properties(capture PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARCH}")
 
+add_executable(burst_capture burst_capture.cpp)
+target_link_libraries(burst_capture PRIVATE camera)
+set_target_properties(burst_capture PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARCH}")
+
 add_executable(camera_calib camera_calib.cpp)
 target_link_libraries(camera_calib PRIVATE ${OpenCV_LIBS} yaml-cpp)
