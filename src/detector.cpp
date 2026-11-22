@@ -135,10 +135,16 @@ std::vector<cv::RotatedRect> Detector::find_lightbars(const cv::Mat &mask) const
     return bars;
 }
 
-// 左右配对：高度相近、倾角一致、中心对齐、间距像装甲板
+// 左右配对：先算出所有过筛的候选，再按一致性贪心认领，一根灯条只用一次
 std::vector<Armor> Detector::pair(const std::vector<cv::RotatedRect> &bars) const
 {
-    std::vector<Armor> armors;
+    struct Candidate
+    {
+        double score; // 三个一致性偏差之和，越小越像同一块板
+        size_t left;
+        size_t right;
+    };
+    std::vector<Candidate> candidates;
 
     std::vector<double> tilts(bars.size());
     for (size_t i = 0; i < bars.size(); ++i)
@@ -166,14 +172,33 @@ std::vector<Armor> Detector::pair(const std::vector<cv::RotatedRect> &bars) cons
             if (gap < h * params_.min_armor_ratio || gap > h * params_.max_armor_ratio)
                 continue; // 间距不像装甲板
 
-            const cv::RotatedRect &left = a.center.x < b.center.x ? a : b;
-            const cv::RotatedRect &right = a.center.x < b.center.x ? b : a;
+            // 三项都过了筛，各自落在 [0,1]，加起来就是这对灯条有多不像同一块板
+            const double score = (1.0 - h / std::max(length(a), length(b))) +
+                                 std::abs(tilts[i] - tilts[j]) / params_.max_tilt_diff_deg +
+                                 dy / (h * params_.max_center_offset);
 
-            cv::Point2f left_top, left_bottom, right_top, right_bottom;
-            endpoints(left, left_top, left_bottom);
-            endpoints(right, right_top, right_bottom);
-            armors.push_back(make_armor(left_top, right_top, right_bottom, left_bottom));
+            const bool a_is_left = a.center.x < b.center.x;
+            candidates.push_back({score, a_is_left ? i : j, a_is_left ? j : i});
         }
+    }
+
+    // 贪心：越齐的先认领，一根灯条只属于一块板
+    std::sort(candidates.begin(), candidates.end(),
+              [](const Candidate &x, const Candidate &y) { return x.score < y.score; });
+
+    std::vector<bool> used(bars.size(), false);
+    std::vector<Armor> armors;
+    for (const Candidate &c : candidates)
+    {
+        if (used[c.left] || used[c.right])
+            continue; // 这两根灯条已经配给更齐的板了
+        used[c.left] = true;
+        used[c.right] = true;
+
+        cv::Point2f left_top, left_bottom, right_top, right_bottom;
+        endpoints(bars[c.left], left_top, left_bottom);
+        endpoints(bars[c.right], right_top, right_bottom);
+        armors.push_back(make_armor(left_top, right_top, right_bottom, left_bottom));
     }
     return armors;
 }
