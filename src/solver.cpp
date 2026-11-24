@@ -45,12 +45,12 @@ Solver::Solver(const std::string &config_path)
     const double tilt = (yaml["armor_tilt_deg"].as<double>() - 90.0) * deg2rad;
     model_ = model_points(gap_m, length_m, tilt);
 
-    // 手眼：先绕光轴 roll，再低头 pitch，最后偏右 yaw
+    // 手眼：先绕光轴 roll，再绕 +x 抬头 pitch，最后绕 +y 偏右 yaw
     const double yaw = yaml["handeye_yaw_deg"].as<double>() * deg2rad;
     const double pitch = yaml["handeye_pitch_deg"].as<double>() * deg2rad;
     const double roll = yaml["handeye_roll_deg"].as<double>() * deg2rad;
     R_camera2gimbal_ = Eigen::AngleAxisd(yaw, Eigen::Vector3d::UnitY()) *
-                       Eigen::AngleAxisd(-pitch, Eigen::Vector3d::UnitX()) *
+                       Eigen::AngleAxisd(pitch, Eigen::Vector3d::UnitX()) *
                        Eigen::AngleAxisd(roll, Eigen::Vector3d::UnitZ());
 
     const auto offset = yaml["handeye_offset_mm"].as<std::vector<double>>();
@@ -60,7 +60,7 @@ Solver::Solver(const std::string &config_path)
 void Solver::set_attitude(double yaw, double pitch)
 {
     R_gimbal2world_ = Eigen::AngleAxisd(yaw, Eigen::Vector3d::UnitY()) *
-                      Eigen::AngleAxisd(-pitch, Eigen::Vector3d::UnitX()); // pitch 正为向下，绕 +x 取负
+                      Eigen::AngleAxisd(pitch, Eigen::Vector3d::UnitX()); // pitch 正为向上
 }
 
 void Solver::solve(Armor &armor)

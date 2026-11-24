@@ -13,8 +13,8 @@ namespace vision
 
 // 解算：像素角点 + 云台姿态 → 世界系坐标 + 板面朝向
 // 云台系：x 右、y 下、z 前（右手系，与相机系同构，对准时手眼为单位阵）
-// 角度：yaw = atan2(x, z) 正为向右；pitch = asin(y / |p|) 正为向下，即仰角
-// 方向向量 = (sin yaw·cos pitch, sin pitch, cos yaw·cos pitch)
+// 角度：yaw = atan2(x, z) 正为向右；pitch = -asin(y / |p|) 正为向上
+// 方向向量 = (sin yaw·cos pitch, -sin pitch, cos yaw·cos pitch)
 class Solver
 {
   public:

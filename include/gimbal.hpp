@@ -33,9 +33,9 @@ class Gimbal
 
     uint8_t mode_ = 0;        // 下位机当前模式：0 空闲 1 自瞄 2 小符 3 大符
     double yaw_ = 0.0;        // 相机光轴的世界偏航角，rad
-    double pitch_ = 0.0;      // 相机光轴的世界俯仰角，rad
+    double pitch_ = 0.0;      // 相机光轴的世界俯仰角，rad，正为向上
     double yaw_vel_ = 0.0;    // 世界偏航角速度，rad/s
-    double pitch_vel_ = 0.0;  // 世界俯仰角速度，rad/s
+    double pitch_vel_ = 0.0;  // 世界俯仰角速度，rad/s，正为向上
     double bullet_speed_;     // 弹速，m/s
 };
 

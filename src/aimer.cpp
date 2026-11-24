@@ -87,7 +87,7 @@ Command Aimer::solve(const Target &target, double bullet_speed) const
     const Eigen::Vector2d angles = angles_of(aim);
     Command command;
     command.yaw = angles.x();
-    command.pitch = angles.y(); // 仰角，与 Solver 的 Ry*Rx 云台模型一致
+    command.pitch = angles.y(); // 正为向上
     command.distance = aim.norm();
     command.flight = flight;
     command.armor_yaw = target.armor_yaw(hit, plate); // 框的朝向按这块板画
