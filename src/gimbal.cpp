@@ -100,7 +100,7 @@ Gimbal::Gimbal(const std::string &config_path)
 
     const int baud = yaml["baud_rate"].as<int>();
 
-    fd_ = ::open(port.c_str(), O_RDWR | O_NOCTTY);
+    fd_ = ::open(port.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK); // 电控高频发送时写不能阻塞视觉循环
     if (fd_ < 0)
         throw std::runtime_error("打不开串口 " + port);
 
@@ -130,16 +130,16 @@ void Gimbal::read()
         return; // 离线模式，没有串口可读
 
     uint8_t chunk[256];
-    const ssize_t n = ::read(fd_, chunk, sizeof chunk);
-    if (n > 0)
+    ssize_t n;
+    while ((n = ::read(fd_, chunk, sizeof chunk)) > 0) // 一直读到 EAGAIN，积压不会跨周期累积
         rx_.append(reinterpret_cast<char *>(chunk), static_cast<size_t>(n));
 
     while (!rx_.empty())
     {
-        const size_t head = rx_.find("SP");
+        const size_t head = rx_.find("DX");
         if (head == std::string::npos)
         {
-            const bool keep = rx_.back() == 'S'; // 末尾的 'S' 可能是下一帧的帧头
+            const bool keep = rx_.back() == 'D'; // 末尾的 'D' 可能是下一帧的帧头
             rx_.erase(0, rx_.size() - (keep ? 1 : 0));
             return;
         }
@@ -170,8 +170,8 @@ void Gimbal::send(const Command &command)
         return; // 离线模式，无处可发
 
     FrameToGimbal frame{};
-    frame.head[0] = 'S';
-    frame.head[1] = 'P';
+    frame.head[0] = 'D';
+    frame.head[1] = 'X';
     frame.mode = command.shoot ? 2 : 1; // 视觉始终接管：1 控制云台不开火，2 控制并开火
     frame.yaw = static_cast<float>(command.yaw);
     frame.yaw_vel = static_cast<float>(command.yaw_vel);
@@ -184,7 +184,7 @@ void Gimbal::send(const Command &command)
     frame.crc16 =
         crc16(reinterpret_cast<const uint8_t *>(&frame), sizeof frame - 2); // 从帧头算到 is_empty
 
-    ::write(fd_, &frame, sizeof frame);
+    ::write(fd_, &frame, sizeof frame); // 非阻塞写，电控一时收不下就丢掉这帧，靠帧头 + CRC 重新对齐
 }
 
 } // namespace vision
