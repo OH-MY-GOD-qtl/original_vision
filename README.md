@@ -46,6 +46,7 @@ cmake --build build -j
 ./build/detector_test configs/auto_aim.yaml               # 检测结果叠加到画面并打印 detect 耗时，按 q 退出
 ./build/solver_test configs/auto_aim.yaml                 # 解算结果：距离 / 坐标 / 角度 / 重投影误差 + 噪声统计，按 q 退出
 ./build/tracker_test configs/auto_aim.yaml                # 跟踪可视化：绿框检测 / 深绿框滤波 / 红框红点击打位置，按 q 退出
+./build/tracker_test_pitch_roll configs/auto_aim.yaml     # 板面姿态诊断：三轴 + roll / n_pitch + yaw-only 重建残差，按 q 退出
 ./build/auto_aim_test configs/auto_aim.yaml               # 全链路：画面 + 推 PlotJuggler，红框红点击打位置，不发指令
 ./build/apps/auto_aim configs/auto_aim.yaml               # 总链路（开火判定未接，其余已通）
 ./build/calibration/timestamp_check configs/auto_aim.yaml # 时间戳链路自检
@@ -111,6 +112,7 @@ third_party/   海康 MVS SDK
 - `project()` 是 `solve()` 的逆变换（世界系 → 俯仰系 → 相机系 → 像素），只给可视化用，不作为精度依据
 - `solver_test` 终端逐帧打印每块板的距离、世界坐标、yaw / pitch / board 与**重投影误差**：把解算结果用 `project()` 投回像素，与检测角点的最大偏差。**小于 1px 说明角点与模型都干净，大于 3px 说明角点不准或根本不是装甲板**；它不参与任何判定，只供观察
 - `solver_test` 还把静止目标的距离与 yaw 攒成 100 帧一批，打印均值 ± 标准差 —— 这两个 sigma 就是 `track_measure_noise` / `track_yaw_noise` 该配的值（量的时候板子必须固定不动）
+- `Armor::rotation` 存完整的**模型系 → 世界系**旋转，三列就是三根模型轴在世界系的像；`yaw` 由它导出。跟踪仍只用 `yaw`，roll 与额外 pitch 不进滤波，只供诊断
 - 解算失败不抛异常，`Armor::solved` 保持 `false`，下游跳过
 
 ### 模块边界：共享类型头是唯一耦合面
@@ -174,8 +176,8 @@ target.armor(t, i)
 
 ### 可观测性：每个模块一个观察窗
 
-- 五个测试工具按“流水线切在第 N 个模块”排列：`camera_test` → `detector_test` → `solver_test` → `tracker_test` → `auto_aim_test`；越靠后包含越多上游模块
-- 三个可视化工具分工不重叠：`solver_test` 看解算（板面法线指向相机说明角点定义和顺序都对）、`tracker_test` 看几何估计（圆心、圆周、转速）、`auto_aim_test` 看指令与曲线
+- 六个测试工具按“流水线切在第 N 个模块”排列：`camera_test` → `detector_test` → `solver_test` → `tracker_test` → `auto_aim_test`；`tracker_test_pitch_roll` 与 `tracker_test` 同级，专看板面姿态；越靠后包含越多上游模块
+- 四个可视化工具分工不重叠：`solver_test` 看解算（板面法线指向相机说明角点定义和顺序都对）、`tracker_test` 看几何估计（圆心、圆周、转速）、`tracker_test_pitch_roll` 看板面姿态（三轴、roll、额外 pitch）、`auto_aim_test` 看指令与曲线
 - 测试工具全部只读；`auto_aim_test` 把即将发出的 31 字节帧折算成 `tx/*` 键推给 PlotJuggler，配合 `err/*` 可以直接看“指令减云台”还差多少
 - 画面配色统一语义：绿框本帧检测、深绿框滤波位置、红框红点击打位置、灰框检出但未解算；常量定义在 `viz.hpp`，四个工具不再各写一份
 - 标定链同样按职责拆分：`timestamp_check` 看时间、`detector_tuning` 调检测、`capture` + `camera_calib` 标内参
