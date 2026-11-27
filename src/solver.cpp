@@ -95,13 +95,18 @@ void Solver::solve(Armor &armor)
 std::array<cv::Point2f, 4> Solver::project(const Eigen::Vector3d &xyz, double yaw) const
 {
     // 板面绕世界竖直轴转到实际朝向；模型 +z 指向板内，所以转到法线朝内是 yaw + pi
-    const Eigen::Matrix3d R_plate2world =
+    const Eigen::Matrix3d rotation =
         Eigen::AngleAxisd(yaw + CV_PI, Eigen::Vector3d::UnitY()).toRotationMatrix();
+    return project(xyz, rotation);
+}
 
+std::array<cv::Point2f, 4> Solver::project(const Eigen::Vector3d &xyz,
+                                          const Eigen::Matrix3d &rotation) const
+{
     std::vector<cv::Point3f> points;
     for (const auto &p : model_)
     {
-        const Eigen::Vector3d p_world = xyz + R_plate2world * Eigen::Vector3d(p.x, p.y, p.z);
+        const Eigen::Vector3d p_world = xyz + rotation * Eigen::Vector3d(p.x, p.y, p.z);
         // 世界系 → 俯仰系 → 相机系，hand-eye 的逆变换
         const Eigen::Vector3d p_camera =
             R_camera2gimbal_.transpose() *

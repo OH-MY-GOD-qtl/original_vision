@@ -1,5 +1,6 @@
 // 板面姿态诊断：画出检测到的完整板姿态三轴，并与 yaw-only 跟踪模型对照，按 q 退出
 // 装正时 roll 应约为 0、n_pitch 应约为 +22°（armor_tilt_deg - 90）；偏离就说明板子歪了
+// 深绿框的位置来自滤波器，姿态取最近一帧的观测然后转到四块板各自的方向
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -30,6 +31,8 @@ int main(int, char *argv[])
 
     cv::namedWindow("tracker_test_pitch_roll", cv::WINDOW_NORMAL);
 
+    Eigen::Matrix3d attitude = Eigen::Matrix3d::Identity(); // 最近一帧观测到的板面姿态
+
     vision::Frame frame;
     while (true)
     {
@@ -43,6 +46,7 @@ int main(int, char *argv[])
 
         const auto tracked = tracker.track(armors, frame.timestamp);
 
+        bool attitude_taken = false; // 完整姿态只取本帧第一块板，四块板刚性连在一起
         for (size_t i = 0; i < armors.size(); ++i)
         {
             vision::Armor &armor = armors[i];
@@ -78,13 +82,25 @@ int main(int, char *argv[])
 
             std::printf("#%zu %.4fm roll %+.2f  n_pitch %+.2f  repr %.2fpx\n", i, armor.xyz.norm(),
                         roll, n_pitch, repr);
+
+            if (!attitude_taken)
+            {
+                attitude = armor.rotation;
+                attitude_taken = true;
+            }
         }
 
-        if (tracked) // 深绿：跟踪器的 yaw-only 模型给出的四块板
+        // 深绿：位置来自滤波器，姿态用最近一帧的观测绕竖直轴转到四块板各自的方向
+        if (tracked)
             for (int i = 0; i < tracked->count; ++i)
-                vision::draw_quad(
-                    frame.img, solver.project(tracked->armor(0.0, i), tracked->armor_yaw(0.0, i)),
-                    vision::color_tracked);
+            {
+                const Eigen::Matrix3d rotation =
+                    Eigen::AngleAxisd(i * vision::plate_spacing(tracked->count),
+                                      Eigen::Vector3d::UnitY()) *
+                    attitude;
+                vision::draw_quad(frame.img, solver.project(tracked->armor(0.0, i), rotation),
+                                  vision::color_tracked);
+            }
 
         cv::imshow("tracker_test_pitch_roll", frame.img);
         if (cv::waitKey(1) == 'q')

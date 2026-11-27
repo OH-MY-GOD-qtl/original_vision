@@ -109,7 +109,7 @@ third_party/   海康 MVS SDK
 - 相机系 → 俯仰系走手眼 $R,t$；相机装在俯仰臂上，所以平移向量随俯仰转动
 - 俯仰系 → 世界系走 $R_y(\text{yaw})\,R_x(\text{pitch})$，静止目标的世界坐标不随云台转动变化
 - 板面朝向取 PnP 旋转矩阵第三列再取负（模型 $+z$ 指向板内），转到世界系后取偏航角，正好是装甲板在圆上的方位
-- `project()` 是 `solve()` 的逆变换（世界系 → 俯仰系 → 相机系 → 像素），只给可视化用，不作为精度依据
+- `project()` 是 `solve()` 的逆变换（世界系 → 俯仰系 → 相机系 → 像素），只给可视化用，不作为精度依据。两个重载：给 `yaw`，或给完整的模型系 → 世界系旋转；后者用于把观测到的 roll 与额外 pitch 一起画出来
 - `solver_test` 终端逐帧打印每块板的距离、世界坐标、yaw / pitch / board 与**重投影误差**：把解算结果用 `project()` 投回像素，与检测角点的最大偏差。**小于 1px 说明角点与模型都干净，大于 3px 说明角点不准或根本不是装甲板**；它不参与任何判定，只供观察
 - `solver_test` 还把静止目标的距离与 yaw 攒成 100 帧一批，打印均值 ± 标准差 —— 这两个 sigma 就是 `track_measure_noise` / `track_yaw_noise` 该配的值（量的时候板子必须固定不动）
 - `Armor::rotation` 存完整的**模型系 → 世界系**旋转，三列就是三根模型轴在世界系的像；`yaw` 由它导出。跟踪仍只用 `yaw`，roll 与额外 pitch 不进滤波，只供诊断
@@ -177,7 +177,7 @@ target.armor(t, i)
 ### 可观测性：每个模块一个观察窗
 
 - 六个测试工具按“流水线切在第 N 个模块”排列：`camera_test` → `detector_test` → `solver_test` → `tracker_test` → `auto_aim_test`；`tracker_test_pitch_roll` 与 `tracker_test` 同级，专看板面姿态；越靠后包含越多上游模块
-- 四个可视化工具分工不重叠：`solver_test` 看解算（板面法线指向相机说明角点定义和顺序都对）、`tracker_test` 看几何估计（圆心、圆周、转速）、`tracker_test_pitch_roll` 看板面姿态（三轴、roll、额外 pitch）、`auto_aim_test` 看指令与曲线
+- 四个可视化工具分工不重叠：`solver_test` 看解算（板面法线指向相机说明角点定义和顺序都对）、`tracker_test` 看几何估计（圆心、圆周、转速）、`tracker_test_pitch_roll` 看板面姿态（三轴、roll、额外 pitch；深绿框位置来自滤波器，姿态用最近一帧观测绕竖直轴转到四块板各自方向）、`auto_aim_test` 看指令与曲线
 - 测试工具全部只读；`auto_aim_test` 把即将发出的 31 字节帧折算成 `tx/*` 键推给 PlotJuggler，配合 `err/*` 可以直接看“指令减云台”还差多少
 - 画面配色统一语义：绿框本帧检测、深绿框滤波位置、红框红点击打位置、灰框检出但未解算；常量定义在 `viz.hpp`，四个工具不再各写一份
 - 标定链同样按职责拆分：`timestamp_check` 看时间、`detector_tuning` 调检测、`capture` + `camera_calib` 标内参
