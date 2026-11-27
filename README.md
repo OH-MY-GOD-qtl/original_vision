@@ -43,7 +43,7 @@ cmake --build build -j
 
 ```bash
 ./build/camera_test configs/auto_aim.yaml                 # 相机取流并显示，按 q 退出
-./build/detector_test configs/auto_aim.yaml               # 检测结果叠加到画面，按 q 退出
+./build/detector_test configs/auto_aim.yaml               # 检测结果叠加到画面并打印 detect 耗时，按 q 退出
 ./build/solver_test configs/auto_aim.yaml                 # 解算结果：距离 / yaw / pitch，按 q 退出
 ./build/plot_test configs/auto_aim.yaml                   # 整链路数据推 PlotJuggler，按 q 退出
 ./build/tracker_test configs/auto_aim.yaml                # 跟踪可视化：绿框检测 / 深绿框滤波 / 红框红点击打位置，按 q 退出
@@ -98,6 +98,8 @@ third_party/   海康 MVS SDK
 - 配对过四关：高度相近（`min_height_ratio`）、倾角一致（`max_tilt_diff_deg`）、中心对齐（`max_center_offset`）、间距落在 `min_armor_ratio` ~ `max_armor_ratio` 之间
 - 过筛之后**按一致性贪心认领**，一根灯条只属于一块板：候选按「高度差 + 倾角差 + 上下错位」三项归一化得分排序，从最齐的开始配，灯条已被占用的候选直接跳过。四块板 8 根灯条时，全枚举会给出 28 个候选且一根灯条被多块板共用，贪心后只剩 4 块干净的
 - 得分里**不含 `gap / h`**：板面偏转时间距会被压短而灯条长度基本不变，这个比值随视角合法变化，拿来打分反而排挤偏转的板，它继续只当筛子用
+- 每帧的中间图都是 `Detector` 的成员，复用同一块内存：三通道、差图、两个阈值结果、灰度、掩膜、闭运算结果，一共 9 张 1.5MB 的图。每帧新建一次会让 `lightbar_mask` 从 1ms 涨到 5~6ms —— 32 核上 9 次 mmap/munmap 的建页表和 TLB 冲刷比运算本身贵得多
+- 对外三步返回副本，内部 `mask_into` / `close_into` 返回缓冲引用，`detect()` 走内部版，全程零复制。必须分成两套是因为 `cv::Mat::create()` 只要尺寸和类型匹配就原地写、不看引用计数，直接把内部缓冲交出去会让调用方跨帧留着的图被静默改写
 - 四步拆开暴露给调参工具，生产链路仍是一句 `detect()`；参数由 `DetectorParams` 定义一次
 
 ### 解算：IPPE + 手眼，输出世界系

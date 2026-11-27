@@ -83,36 +83,44 @@ void Detector::set_params(const DetectorParams &params)
     kernel_ = cv::Mat::ones(params_.morph_size, params_.morph_size, CV_8U); // 方形核，点阵屏缝隙各向分布
 }
 
+// 生产路径：全程只写内部缓冲，一次复制都不做
 std::vector<Armor> Detector::detect(const cv::Mat &img) const
 {
-    return pair(find_lightbars(close(lightbar_mask(img))));
+    return pair(find_lightbars(close_into(mask_into(img))));
+}
+
+cv::Mat Detector::lightbar_mask(const cv::Mat &img) const
+{
+    return mask_into(img).clone(); // 对外给副本，调用方可以跨帧留着
 }
 
 cv::Mat Detector::close(const cv::Mat &mask) const
 {
-    cv::Mat closed;
-    cv::morphologyEx(mask, closed, cv::MORPH_CLOSE, kernel_); // 点阵屏断开，闭运算连成一片且不撑大外框
-    return closed;
+    return close_into(mask).clone(); // 同上
+}
+
+const cv::Mat &Detector::close_into(const cv::Mat &mask) const
+{
+    cv::morphologyEx(mask, closed_, cv::MORPH_CLOSE, kernel_); // 点阵屏断开，闭运算连成一片且不撑大外框
+    return closed_;
 }
 
 // 灯条像素：敌方通道够色，且灰度也够亮
-cv::Mat Detector::lightbar_mask(const cv::Mat &img) const
+const cv::Mat &Detector::mask_into(const cv::Mat &img) const
 {
-    std::vector<cv::Mat> bgr;
-    cv::split(img, bgr);
+    cv::split(img, channels_); // 三通道拆开，输出写进已分配的内存
 
-    const cv::Mat diff = params_.is_red ? bgr[2] - bgr[0] : bgr[0] - bgr[2]; // 敌方通道减对方通道
-    cv::Mat color_mask;
-    cv::threshold(diff, color_mask, params_.color_threshold, 255, cv::THRESH_BINARY);
+    const cv::Mat &enemy = params_.is_red ? channels_[2] : channels_[0]; // 敌方通道
+    const cv::Mat &other = params_.is_red ? channels_[0] : channels_[2];
+    cv::subtract(enemy, other, diff_); // 饱和减，等价于 enemy - other
 
-    cv::Mat gray;
-    cv::cvtColor(img, gray, cv::COLOR_BGR2GRAY);
-    cv::Mat bright_mask;
-    cv::threshold(gray, bright_mask, params_.brightness_threshold, 255, cv::THRESH_BINARY);
+    cv::threshold(diff_, color_mask_, params_.color_threshold, 255, cv::THRESH_BINARY);
 
-    cv::Mat mask;
-    cv::bitwise_and(color_mask, bright_mask, mask);
-    return mask;
+    cv::cvtColor(img, gray_, cv::COLOR_BGR2GRAY);
+    cv::threshold(gray_, bright_mask_, params_.brightness_threshold, 255, cv::THRESH_BINARY);
+
+    cv::bitwise_and(color_mask_, bright_mask_, mask_);
+    return mask_;
 }
 
 // 灯条：轮廓的最小外接旋转矩形，去掉太小和不够细长的

@@ -37,15 +37,29 @@ class Detector
 
     std::vector<Armor> detect(const cv::Mat &img) const;
 
-    // 拆开的三步，调参工具要单独看中间结果
+    // 拆开的三步，调参工具要单独看中间结果；返回的是副本，可以跨帧留着
     cv::Mat lightbar_mask(const cv::Mat &img) const;                         // 颜色 + 亮度 → 二值图
     cv::Mat close(const cv::Mat &mask) const;                                // 闭运算，点阵屏连成一片
     std::vector<cv::RotatedRect> find_lightbars(const cv::Mat &mask) const;  // 连通域 → 旋转矩形
     std::vector<Armor> pair(const std::vector<cv::RotatedRect> &bars) const; // 左右灯条 → 装甲板
 
   private:
+    // 真正干活的版本，结果写进下面那几个缓冲，返回引用；只在类内部用，不得拿出去留存
+    const cv::Mat &mask_into(const cv::Mat &img) const;
+    const cv::Mat &close_into(const cv::Mat &mask) const;
+
     DetectorParams params_;
     cv::Mat kernel_; // 形态学核，由 morph_size 构造
+
+    // 每帧的中间量，复用同一块内存，避免每帧新建 8 个 1.5MB 的 Mat
+    mutable std::vector<cv::Mat> channels_{3}; // split 的三通道
+
+    mutable cv::Mat diff_;        // 敌方通道减对方通道
+    mutable cv::Mat color_mask_;  // 色差过阈值
+    mutable cv::Mat gray_;        // 转灰度
+    mutable cv::Mat bright_mask_; // 灰度过阈值
+    mutable cv::Mat mask_;        // 色差与亮度取与，得到灯条像素
+    mutable cv::Mat closed_;      // 闭运算结果
 };
 
 } // namespace vision
