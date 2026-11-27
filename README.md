@@ -44,7 +44,7 @@ cmake --build build -j
 ```bash
 ./build/camera_test configs/auto_aim.yaml                 # 相机取流并显示，按 q 退出
 ./build/detector_test configs/auto_aim.yaml               # 检测结果叠加到画面并打印 detect 耗时，按 q 退出
-./build/solver_test configs/auto_aim.yaml                 # 解算结果：距离 / yaw / pitch，按 q 退出
+./build/solver_test configs/auto_aim.yaml                 # 解算结果：距离 / 坐标 / 角度 / 重投影误差 + 噪声统计，按 q 退出
 ./build/tracker_test configs/auto_aim.yaml                # 跟踪可视化：绿框检测 / 深绿框滤波 / 红框红点击打位置，按 q 退出
 ./build/auto_aim_test configs/auto_aim.yaml               # 全链路：画面 + 推 PlotJuggler，红框红点击打位置，不发指令
 ./build/apps/auto_aim configs/auto_aim.yaml               # 总链路（开火判定未接，其余已通）
@@ -109,6 +109,8 @@ third_party/   海康 MVS SDK
 - 俯仰系 → 世界系走 $R_y(\text{yaw})\,R_x(\text{pitch})$，静止目标的世界坐标不随云台转动变化
 - 板面朝向取 PnP 旋转矩阵第三列再取负（模型 $+z$ 指向板内），转到世界系后取偏航角，正好是装甲板在圆上的方位
 - `project()` 是 `solve()` 的逆变换（世界系 → 俯仰系 → 相机系 → 像素），只给可视化用，不作为精度依据
+- `solver_test` 终端逐帧打印每块板的距离、世界坐标、yaw / pitch / board 与**重投影误差**：把解算结果用 `project()` 投回像素，与检测角点的最大偏差。**小于 1px 说明角点与模型都干净，大于 3px 说明角点不准或根本不是装甲板**；它不参与任何判定，只供观察
+- `solver_test` 还把静止目标的距离与 yaw 攒成 100 帧一批，打印均值 ± 标准差 —— 这两个 sigma 就是 `track_measure_noise` / `track_yaw_noise` 该配的值（量的时候板子必须固定不动）
 - 解算失败不抛异常，`Armor::solved` 保持 `false`，下游跳过
 
 ### 模块边界：共享类型头是唯一耦合面
