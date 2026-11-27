@@ -3,6 +3,7 @@
 #include <cmath>
 
 #include <Eigen/Core>
+#include <Eigen/Geometry>
 
 namespace vision
 {
@@ -19,6 +20,13 @@ inline Eigen::Vector3d direction_of(double yaw, double pitch)
 inline Eigen::Vector2d angles_of(const Eigen::Vector3d &p)
 {
     return {std::atan2(p.x(), p.z()), -std::asin(p.y() / p.norm())};
+}
+
+// 装甲板法线朝向 → 模型系到世界系的旋转；模型 +z 指向板内，所以要多转 π
+inline Eigen::Matrix3d plate_rotation(double yaw)
+{
+    const Eigen::AngleAxisd turn(yaw + 3.14159265358979323846, Eigen::Vector3d::UnitY());
+    return turn.toRotationMatrix();
 }
 
 } // namespace vision

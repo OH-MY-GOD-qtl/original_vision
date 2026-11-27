@@ -3,7 +3,8 @@
 #include <cmath>
 
 #include <Eigen/Core>
-#include <Eigen/Geometry>
+
+#include "angle.hpp"
 
 namespace vision
 {
@@ -50,8 +51,7 @@ inline Eigen::Vector3d Target::armor_velocity(double t, int i) const
 
 inline Eigen::Matrix3d Target::armor_rotation(double t, int i) const
 {
-    const double a = armor_yaw(t, i) + 3.14159265358979323846; // 模型 +z 指向板内
-    return body_rotation * Eigen::AngleAxisd(a, Eigen::Vector3d::UnitY()).toRotationMatrix();
+    return body_rotation * plate_rotation(armor_yaw(t, i));
 }
 
 } // namespace vision

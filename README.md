@@ -85,7 +85,7 @@ third_party/   海康 MVS SDK
 - 云台系与相机系同构：$x$ 右、$y$ 下、$z$ 前；机械对准时手眼矩阵就是单位阵
 - `yaw = atan2(x, z)` 正为向右；`pitch = -asin(y / ‖p‖)` 正为向上，也就是云台仰角
 - 姿态按 $R_y(\text{yaw})\,R_x(\text{pitch})$ 构造，前进轴是 $(\sin\psi\cos\theta,\ -\sin\theta,\ \cos\psi\cos\theta)$；`pitch` 与这个模型精确互逆，用 `atan2(-y, z)` 会在 yaw 变大时偏大（6m 处 yaw 45°、仰角 10° 差 420mm）
-- `direction_of` / `angles_of` 是唯一的换算入口，往返残差在浮点精度内；Aimer、绘图、测试工具不再各写一份三角函数
+- `direction_of` / `angles_of` 是唯一的换算入口，往返残差在浮点精度内；`plate_rotation` 是「法线朝向 → 板面旋转」的唯一入口（模型 +z 指向板内，所以多转 π），`Solver::project` 与 `Target::armor_rotation` 都调它；Aimer、绘图、测试工具不再各写一份三角函数
 - 解算结果直接存**世界系**（$p_{cam} \to p_{pitch} \to p_{world}$），云台转动时静止目标坐标不变，跟踪器不会把云台转动误当成目标运动
 - `Armor::yaw` 是板面法线的世界系偏航角，指向相机那一侧，也就是装甲板在圆上的方位
 - 目标在图像中心偏右对应 yaw 正，偏下对应 pitch 负
@@ -138,7 +138,7 @@ third_party/   海康 MVS SDK
 - `DetectorParams` 在 `detector.hpp` 定义一次：生产链路读它，`detector_tuning` 通过 `params()` / `set_params()` 复用同一套算法，不在工具里复制第二份
 - 检测四步（`lightbar_mask` / `close` / `find_lightbars` / `pair`）单独暴露，只为让调参工具看中间结果；生产链路仍然是一句 `detect()`
 - 标定拆成两步：`capture` 负责摆姿势采集（识别到角点才允许存图），`camera_calib` 负责反复重算，结果打印成可直接粘贴的 YAML
-- 重复实现一律收口：四角求中心只有 `center_of` 一份，角度换算全在 `angle.hpp`，重力进 YAML
+- 重复实现一律收口：四角求中心只有 `center_of` 一份，角度换算与「法线朝向 → 板面旋转」全在 `angle.hpp`（`direction_of` / `angles_of` / `plate_rotation`），重力进 YAML
 
 ### 跟踪建模：圆心 + 转角，而不是自由板
 

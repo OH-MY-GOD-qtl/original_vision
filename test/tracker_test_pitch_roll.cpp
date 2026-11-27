@@ -8,6 +8,7 @@
 
 #include <opencv2/opencv.hpp>
 
+#include "angle.hpp"
 #include "camera.hpp"
 #include "detector.hpp"
 #include "gimbal.hpp"
@@ -83,12 +84,9 @@ int main(int, char *argv[])
             std::printf("#%zu %.4fm roll %+.2f  n_pitch %+.2f  repr %.2fpx\n", i, armor.xyz.norm(),
                         roll, n_pitch, repr);
 
-            if (!attitude_taken) // 用本帧第一块板推断机体倾斜
+            if (!attitude_taken) // 用本帧第一块板反推机体倾斜：把板自己的方位角除掉
             {
-                const double a = armor.yaw + 3.14159265358979323846; // 模型 +z 指向板内
-                const Eigen::Matrix3d level =
-                    Eigen::AngleAxisd(a, Eigen::Vector3d::UnitY()).toRotationMatrix();
-                body_rotation = armor.rotation * level.transpose(); // 除掉方位角，剩下的就是倾斜
+                body_rotation = armor.rotation * vision::plate_rotation(armor.yaw).transpose();
                 attitude_taken = true;
             }
         }
