@@ -100,8 +100,8 @@ std::array<cv::Point2f, 4> Solver::project(const Eigen::Vector3d &xyz, double ya
     return project(xyz, rotation);
 }
 
-std::array<cv::Point2f, 4> Solver::project(const Eigen::Vector3d &xyz,
-                                          const Eigen::Matrix3d &rotation) const
+std::array<cv::Point2f, 4> Solver::project(
+    const Eigen::Vector3d &xyz, const Eigen::Matrix3d &rotation) const
 {
     std::vector<cv::Point3f> points;
     for (const auto &p : model_)

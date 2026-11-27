@@ -31,7 +31,7 @@ int main(int, char *argv[])
 
     cv::namedWindow("tracker_test_pitch_roll", cv::WINDOW_NORMAL);
 
-    Eigen::Matrix3d body = Eigen::Matrix3d::Identity(); // 最近一帧推断出的机体倾斜，丢失期间沿用
+    Eigen::Matrix3d body_rotation = Eigen::Matrix3d::Identity(); // 最近一帧推断出的倾斜，丢失时沿用
 
     vision::Frame frame;
     while (true)
@@ -49,7 +49,7 @@ int main(int, char *argv[])
         bool attitude_taken = false; // 完整姿态只取本帧第一块板，四块板刚性连在一起
         for (size_t i = 0; i < armors.size(); ++i)
         {
-            vision::Armor &armor = armors[i];
+            const vision::Armor &armor = armors[i];
             if (!armor.solved)
                 continue; // 解算失败的不画
 
@@ -88,14 +88,14 @@ int main(int, char *argv[])
                 const double a = armor.yaw + 3.14159265358979323846; // 模型 +z 指向板内
                 const Eigen::Matrix3d level =
                     Eigen::AngleAxisd(a, Eigen::Vector3d::UnitY()).toRotationMatrix();
-                body = armor.rotation * level.transpose(); // 除掉方位角，剩下的就是倾斜
+                body_rotation = armor.rotation * level.transpose(); // 除掉方位角，剩下的就是倾斜
                 attitude_taken = true;
             }
         }
 
         if (tracked) // 深绿：滤波器的圆心与转角，叠上最近一帧观测到的机体倾斜
         {
-            tracked->body_rotation = body;
+            tracked->body_rotation = body_rotation;
             for (int i = 0; i < tracked->count; ++i)
                 vision::draw_quad(
                     frame.img,

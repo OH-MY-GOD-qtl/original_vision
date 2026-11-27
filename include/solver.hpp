@@ -28,8 +28,8 @@ class Solver
     std::array<cv::Point2f, 4> project(const Eigen::Vector3d &xyz, double yaw) const;
 
     // 同上，但直接给模型系 → 世界系的旋转，用于带上完整姿态（含 roll 与额外 pitch）
-    std::array<cv::Point2f, 4> project(const Eigen::Vector3d &xyz,
-                                       const Eigen::Matrix3d &rotation) const;
+    std::array<cv::Point2f, 4> project(
+        const Eigen::Vector3d &xyz, const Eigen::Matrix3d &rotation) const;
 
   private:
     cv::Mat camera_matrix_;          // 3×3 内参，像素
