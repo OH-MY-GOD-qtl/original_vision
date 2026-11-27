@@ -76,13 +76,13 @@ int main(int, char *argv[])
             const Eigen::Vector3d normal(std::sin(armor.yaw), 0.0, std::cos(armor.yaw));
             const auto tail = solver.project(armor.xyz + 0.15 * normal, armor.yaw);
             const cv::Point2f tip = vision::center_of(tail);
-            cv::line(frame.img, center, tip, cv::Scalar(255, 0, 255), 2);
+            cv::line(frame.img, center, tip, vision::color_normal, 2);
 
             cv::circle(frame.img, center, 4, vision::color_detected, -1);
             const std::string text = cv::format("%.2fm yaw%.1f pitch%.1f board%.1f",
                                                 armor.xyz.norm(), yaw, pitch, board);
             cv::putText(frame.img, text, center, cv::FONT_HERSHEY_SIMPLEX, 0.8,
-                        cv::Scalar(0, 255, 255), 2);
+                        vision::color_text, 2);
 
             const double reproj_err = solver.reproj_error(armor); // PnP 的重投影误差
 

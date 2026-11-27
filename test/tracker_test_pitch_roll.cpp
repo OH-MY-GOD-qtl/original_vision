@@ -25,10 +25,6 @@ int main(int, char *argv[])
     vision::Tracker tracker(config_path);
     vision::Gimbal gimbal(config_path);
 
-    // 板面三轴的配色：模型 x / y / z 在世界系的方向
-    const cv::Scalar axis_color[3] = {cv::Scalar(255, 255, 0), cv::Scalar(255, 0, 255),
-                                      cv::Scalar(0, 128, 255)};
-
     cv::namedWindow("tracker_test_pitch_roll", cv::WINDOW_NORMAL);
 
     Eigen::Matrix3d body_rotation = Eigen::Matrix3d::Identity(); // 最近一帧推断出的倾斜，丢失时沿用
@@ -64,7 +60,7 @@ int main(int, char *argv[])
             {
                 const Eigen::Vector3d tip = armor.xyz + 0.2 * armor.rotation.col(k);
                 cv::line(frame.img, center, vision::center_of(solver.project(tip, armor.yaw)),
-                         axis_color[k], 2);
+                         vision::color_axis[k], 2);
             }
 
             // 俯仰正为向上，装正时应等于 armor_tilt_deg - 90

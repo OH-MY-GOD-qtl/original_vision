@@ -156,7 +156,6 @@ int main(int, char *argv[])
         vision::draw_quad(frame.img, box, vision::color_hit); // 红框：击打位置
 
         const auto at = vision::center_of(box);
-        const cv::Scalar cyan(255, 255, 0);
         cv::circle(frame.img, at, 10, vision::color_hit, 2); // 红圈红叉：击打点
         cv::line(frame.img, at - cv::Point2f(16, 0), at + cv::Point2f(16, 0), vision::color_hit, 1);
         cv::line(frame.img, at - cv::Point2f(0, 16), at + cv::Point2f(0, 16), vision::color_hit, 1);
@@ -164,11 +163,13 @@ int main(int, char *argv[])
         cv::putText(frame.img,
                     cv::format("yaw %+.2f  pitch %+.2f  d %.2f  %s", cmd_yaw, cmd_pitch,
                                command.distance, command.is_empty ? "lost" : "hold"),
-                    at + cv::Point2f(-200, 34), cv::FONT_HERSHEY_SIMPLEX, 0.7, cyan, 2);
+                    at + cv::Point2f(-200, 34), cv::FONT_HERSHEY_SIMPLEX, 0.7, vision::color_text,
+                    2);
         cv::putText(frame.img,
                     cv::format("mode %d  shoot %d  empty %d", mode, command.shoot ? 1 : 0,
                                command.is_empty ? 1 : 0),
-                    at + cv::Point2f(-200, 66), cv::FONT_HERSHEY_SIMPLEX, 0.7, cyan, 2);
+                    at + cv::Point2f(-200, 66), cv::FONT_HERSHEY_SIMPLEX, 0.7, vision::color_text,
+                    2);
 
         cv::imshow("auto_aim_test", frame.img);
         if (cv::waitKey(1) == 'q')

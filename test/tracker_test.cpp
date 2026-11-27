@@ -67,10 +67,10 @@ int main(int, char *argv[])
                 const cv::Point2f point = vision::center_of(corner);
                 ring.emplace_back(cvRound(point.x), cvRound(point.y));
             }
-            cv::polylines(frame.img, ring, false, cv::Scalar(255, 128, 0), 1);
+            cv::polylines(frame.img, ring, false, vision::color_ring, 1);
             const auto middle = solver.project(tracked->center, tracked->theta);
             const cv::Point2f center = vision::center_of(middle);
-            cv::circle(frame.img, center, 3, cv::Scalar(255, 255, 255), -1);
+            cv::circle(frame.img, center, 3, vision::color_center, -1);
 
             for (int i = 0; i < tracked->count; ++i) // 深绿：滤波后每块板的位置
                 vision::draw_quad(
@@ -95,7 +95,7 @@ int main(int, char *argv[])
                 frame.img,
                 cv::format("%.2fm  v=%.2f  w=%.2frad/s", tracked->armor(0.0).norm(),
                            tracked->armor_velocity(0.0).norm(), tracked->omega),
-                ahead, cv::FONT_HERSHEY_SIMPLEX, 0.7, cv::Scalar(0, 255, 255), 2);
+                ahead, cv::FONT_HERSHEY_SIMPLEX, 0.7, vision::color_text, 2);
         }
 
         cv::imshow("tracker_test", frame.img);
