@@ -122,4 +122,13 @@ std::array<cv::Point2f, 4> Solver::project(
     return corners;
 }
 
+double Solver::reproj_error(const Armor &armor) const
+{
+    const std::array<cv::Point2f, 4> reproj = project(armor.xyz, armor.yaw);
+    double error = 0.0;
+    for (size_t i = 0; i < 4; ++i)
+        error = std::max(error, double(cv::norm(reproj[i] - armor.corners[i])));
+    return error;
+}
+
 } // namespace vision

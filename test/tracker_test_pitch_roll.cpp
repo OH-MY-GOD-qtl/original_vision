@@ -1,7 +1,6 @@
 // 板面姿态诊断：画出检测到的完整板姿态三轴，并与 yaw-only 跟踪模型对照，按 q 退出
 // 装正时 roll 应约为 0、n_pitch 应约为 +22°（armor_tilt_deg - 90）；偏离就说明板子歪了
 // 深绿框的圆心来自滤波器，圆盘与板姿态用最近一帧观测到的机体倾斜
-#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -75,11 +74,7 @@ int main(int, char *argv[])
             // 板面横向轴偏离水平面的角度，装正时为 0
             const double roll = std::asin(x_axis.y()) * 180 / CV_PI;
 
-            // 用 yaw-only 模型重建四个角点，偏差就是跟踪模型丢掉的那部分姿态
-            const auto reproj = solver.project(armor.xyz, armor.yaw);
-            double repr = 0.0;
-            for (size_t c = 0; c < 4; ++c)
-                repr = std::max(repr, double(cv::norm(reproj[c] - armor.corners[c])));
+            const double repr = solver.reproj_error(armor); // yaw-only 模型重建的偏差
 
             std::printf("#%zu %.4fm roll %+.2f  n_pitch %+.2f  repr %.2fpx\n", i, armor.xyz.norm(),
                         roll, n_pitch, repr);

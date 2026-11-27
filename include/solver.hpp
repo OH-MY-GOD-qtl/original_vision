@@ -31,6 +31,9 @@ class Solver
     std::array<cv::Point2f, 4> project(
         const Eigen::Vector3d &xyz, const Eigen::Matrix3d &rotation) const;
 
+    // 解算结果按 yaw 重建回去，与检测角点的最大像素偏差，只给测试工具观察
+    double reproj_error(const Armor &armor) const;
+
   private:
     cv::Mat camera_matrix_;          // 3×3 内参，像素
     cv::Mat distort_coeffs_;         // k1 k2 p1 p2 k3

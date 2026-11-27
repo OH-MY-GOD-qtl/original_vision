@@ -1,6 +1,5 @@
 // 真机解算测试：绿框为解算成功的装甲板，洋红线为板面法线，按 q 退出
 // 终端打印每块板的距离 / 世界坐标 / 角度 / 重投影误差，并统计静止目标的噪声
-#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -85,11 +84,7 @@ int main(int, char *argv[])
             cv::putText(frame.img, text, center, cv::FONT_HERSHEY_SIMPLEX, 0.8,
                         cv::Scalar(0, 255, 255), 2);
 
-            // 解算结果重新投回像素，与检测角点的最大偏差就是 PnP 的重投影误差
-            const auto reproj = solver.project(armor.xyz, armor.yaw);
-            double reproj_err = 0.0;
-            for (size_t k = 0; k < 4; ++k)
-                reproj_err = std::max(reproj_err, double(cv::norm(reproj[k] - armor.corners[k])));
+            const double reproj_err = solver.reproj_error(armor); // PnP 的重投影误差
 
             std::printf("#%zu %.4fm xyz(%.4f %.4f %.4f) yaw %.2f pitch %.2f board %.2f "
                         "repr %.2fpx\n",
