@@ -76,6 +76,12 @@ int main(int, char *argv[])
             break;
         }
 
+        // 本帧观测的方向，与 tx/* 的指令角对比就能看出预瞄和延迟补偿做了多少
+        const Eigen::Vector2d angles =
+            measured ? vision::angles_of(measured->xyz) : Eigen::Vector2d::Zero();
+        const double target_yaw = angles.x() * rad2deg;
+        const double target_pitch = angles.y() * rad2deg;
+
         const auto tracked = tracker.track(armors, frame.timestamp);
         const auto command = aimer.aim(tracked, gimbal.bullet_speed(), gimbal.yaw(),
                                        gimbal.pitch(), frame.timestamp);
@@ -102,6 +108,8 @@ int main(int, char *argv[])
             "\"detector/armors\":%zu,"
             "\"solver/solved\":%d,"
             "\"target/dist\":%.4f,"
+            "\"target/x\":%.4f,\"target/y\":%.4f,\"target/z\":%.4f,"
+            "\"target/yaw_deg\":%.3f,\"target/pitch_deg\":%.3f,"
             "\"predict/dist\":%.4f,"
             "\"predict/theta_deg\":%.3f,\"predict/omega_deg\":%.3f,"
             "\"tx/mode\":%d,"
@@ -114,6 +122,8 @@ int main(int, char *argv[])
             "\"err/yaw_deg\":%.3f,\"err/pitch_deg\":%.3f,"
             "\"gimbal/bullet_speed\":%.2f}}",
             time_s, 1 / dt, armors.size(), measured ? 1 : 0, measured ? measured->xyz.norm() : 0.0,
+            measured ? measured->xyz.x() : 0.0, measured ? measured->xyz.y() : 0.0,
+            measured ? measured->xyz.z() : 0.0, target_yaw, target_pitch,
             tracked ? tracked->armor(0.0).norm() : 0.0,
             tracked ? tracked->theta * 180 / CV_PI : 0.0,
             tracked ? tracked->omega * 180 / CV_PI : 0.0, mode, cmd_yaw, cmd_pitch,

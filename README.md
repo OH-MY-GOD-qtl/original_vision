@@ -45,7 +45,6 @@ cmake --build build -j
 ./build/camera_test configs/auto_aim.yaml                 # 相机取流并显示，按 q 退出
 ./build/detector_test configs/auto_aim.yaml               # 检测结果叠加到画面并打印 detect 耗时，按 q 退出
 ./build/solver_test configs/auto_aim.yaml                 # 解算结果：距离 / yaw / pitch，按 q 退出
-./build/plot_test configs/auto_aim.yaml                   # 整链路数据推 PlotJuggler，按 q 退出
 ./build/tracker_test configs/auto_aim.yaml                # 跟踪可视化：绿框检测 / 深绿框滤波 / 红框红点击打位置，按 q 退出
 ./build/auto_aim_test configs/auto_aim.yaml               # 全链路：画面 + 推 PlotJuggler，红框红点击打位置，不发指令
 ./build/apps/auto_aim configs/auto_aim.yaml               # 总链路（开火判定未接，其余已通）
@@ -173,7 +172,8 @@ target.armor(t, i)
 
 ### 可观测性：每个模块一个观察窗
 
-- 六个测试工具按“流水线切在第 N 个模块”排列：`camera_test` → `detector_test` → `solver_test` → `plot_test` → `tracker_test` → `auto_aim_test`；越靠后包含越多上游模块
+- 五个测试工具按“流水线切在第 N 个模块”排列：`camera_test` → `detector_test` → `solver_test` → `tracker_test` → `auto_aim_test`；越靠后包含越多上游模块
+- 三个可视化工具分工不重叠：`solver_test` 看解算（板面法线指向相机说明角点定义和顺序都对）、`tracker_test` 看几何估计（圆心、圆周、转速）、`auto_aim_test` 看指令与曲线
 - 测试工具全部只读；`auto_aim_test` 把即将发出的 31 字节帧折算成 `tx/*` 键推给 PlotJuggler，配合 `err/*` 可以直接看“指令减云台”还差多少
 - 画面配色统一语义：绿框本帧检测、深绿框滤波位置、红框红点击打位置、灰框检出但未解算；常量定义在 `viz.hpp`，四个工具不再各写一份
 - 标定链同样按职责拆分：`timestamp_check` 看时间、`detector_tuning` 调检测、`capture` + `camera_calib` 标内参
@@ -247,14 +247,14 @@ target.armor(t, i)
 - `pitch` 向上为正，收发直传
 - 前馈四项（vel / acc）目前填 0；预瞄已经用上 `Target.velocity`，但发出去的角速度前馈还没算
 - **`com_port` 留空即离线模式**：不打开串口，`read()` 不更新姿态（yaw/pitch 恒为 0）、
-  `send()` 直接丢弃指令。没接电控时也能跑 `detector_test` / `solver_test` / `plot_test`
+  `send()` 直接丢弃指令。没接电控时也能跑 `detector_test` / `solver_test` / `tracker_test`
 
 ## 实时曲线
 
-`plot_test` 把整条链路的量用 UDP JSON 推到 PlotJuggler，**只收不发，不会指挥云台**。
+`auto_aim_test` 把整条链路的量用 UDP JSON 推到 PlotJuggler，**只收不发，不会指挥云台**。
 
 1. PlotJuggler 里选 **Streaming → UDP Server**，端口填 `9870`，格式选 **JSON**，点开始
-2. 另开终端跑 `./build/plot_test configs/auto_aim.yaml`
+2. 另开终端跑 `./build/auto_aim_test configs/auto_aim.yaml`
 
 键名里的 `/` 会被 PlotJuggler 自动分组：
 
@@ -263,30 +263,24 @@ target.armor(t, i)
 | `loop/fps` | 主循环帧率 |
 | `detector/armors` | 检测到的装甲板数 |
 | `solver/solved` | 是否有解算成功的板（0/1），用它判断目标相关字段该段是否有效 |
-| `target/x` `y` `z` `dist` | 目标世界坐标与距离，m |
-| `target/yaw_deg` `pitch_deg` | 目标方向，度 |
+| `target/x` `y` `z` `dist` | 本帧观测到的装甲板世界坐标与距离，m |
+| `target/yaw_deg` `pitch_deg` | 本帧观测到的方向，度 |
 | `predict/dist` | 滤波后的距离，与 `target/dist` 对比可看出滤波效果 |
 | `predict/theta_deg` | 装甲板在圆上的方位角，换板时会跳 `360 / armor_count` |
 | `predict/omega_deg` | 估计的转速，度/秒 |
+| `tx/mode` / `tx/shoot` / `tx/is_empty` | 即将发出的帧里的模式位与标志位 |
+| `tx/yaw_deg` `tx/pitch_deg` `tx/dist` | 即将发出的目标绝对角与距离 |
+| `tx/yaw_vel_deg` `tx/yaw_acc_deg` `tx/pitch_vel_deg` `tx/pitch_acc_deg` | 前馈项，度制，目前恒 0 |
 | `gimbal/yaw_deg` `pitch_deg` | 云台当前姿态，度 |
 | `gimbal/yaw_vel_deg` `pitch_vel_deg` | 云台回传的角速度，度/秒 |
-| `err/yaw_deg` `pitch_deg` | 目标减云台，度 |
+| `err/yaw_deg` `pitch_deg` | 指令减云台，也就是云台还差多少，度 |
 | `gimbal/bullet_speed` | 回传弹速 |
-
-没有解算结果时，目标相关字段填 0。
-
-`auto_aim_test` 推同一个端口，键名多一组 `tx/`——**即将发给云台的帧内容**：
-
-| 键 | 含义 |
-|---|---|
-| `tx/mode` / `tx/shoot` / `tx/is_empty` | 帧里的模式位与标志位 |
-| `tx/yaw_deg` `tx/pitch_deg` `tx/dist` | 目标绝对角与距离 |
-| `tx/yaw_vel_deg` `tx/yaw_acc_deg` `tx/pitch_vel_deg` `tx/pitch_acc_deg` | 前馈项，度制，目前恒 0 |
 
 串口上下行都是弧度，**推出去的所有角量都折成度**：带 `_deg` 的是度，角速度是度/秒，
 角加速度是度/秒²。
 
-`err/*` 是 `tx` 减 `gimbal`，也就是云台还差多少。两个工具共用 9870 端口，不要同时开。
+没有解算结果时，目标相关字段填 0，用 `solver/solved` 判断该段是否有效。
+`err/*` 是 `tx` 减 `gimbal`；想看「观测减云台」就拿 `target/*` 减 `gimbal/*`，PlotJuggler 里能直接算。
 
 ## 配置
 
