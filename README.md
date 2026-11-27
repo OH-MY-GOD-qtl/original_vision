@@ -143,6 +143,7 @@ third_party/   海康 MVS SDK
 ### 跟踪建模：圆心 + 转角，而不是自由板
 
 - 装甲板固定在底盘四周的圆上，所以跟踪的是圆心与转角；半径取 `armor_radius`，板子尺寸固定所以写死，不参与估计
+- `Target::body_rotation` 把「圆盘 + 板姿态」放进同一个倾斜里：`armor()` / `armor_velocity()` 先算机体 x-z 平面上的局部坐标再乘它，`armor_rotation()` 也左乘它。`Tracker` 恒填单位阵（认为圆水平），只有诊断工具会按观测填真实倾斜 —— 否则机体一歪，四块板的位置和朝向就各错各的
 - 状态 8 维 `[cx cy cz vx vy vz theta omega]`，`theta` 是装甲板在圆上的方位，也是板面朝向；观测是装甲板世界坐标（3）+ 板面角度（1），位置对转角有耦合，雅可比里 $\partial h/\partial\theta = r$
 - 换板不是“丢目标重新跟”：相邻两块夹角 `360 / armor_count`，转角用 `remainder` 折到同一分支，看到另一块时先把转角对齐，位置和角度一起跳，转速不受影响
 - 预瞄沿圆周走 `target.armor(flight + latency, plate)`，自转目标的下一个击打点在圆上，而不是直线外推
@@ -177,7 +178,7 @@ target.armor(t, i)
 ### 可观测性：每个模块一个观察窗
 
 - 六个测试工具按“流水线切在第 N 个模块”排列：`camera_test` → `detector_test` → `solver_test` → `tracker_test` → `auto_aim_test`；`tracker_test_pitch_roll` 与 `tracker_test` 同级，专看板面姿态；越靠后包含越多上游模块
-- 四个可视化工具分工不重叠：`solver_test` 看解算（板面法线指向相机说明角点定义和顺序都对）、`tracker_test` 看几何估计（圆心、圆周、转速）、`tracker_test_pitch_roll` 看板面姿态（三轴、roll、额外 pitch；深绿框位置来自滤波器，姿态用最近一帧观测绕竖直轴转到四块板各自方向）、`auto_aim_test` 看指令与曲线
+- 四个可视化工具分工不重叠：`solver_test` 看解算（板面法线指向相机说明角点定义和顺序都对）、`tracker_test` 看几何估计（圆心、圆周、转速）、`tracker_test_pitch_roll` 看板面姿态（三轴、roll、额外 pitch；深绿框的圆心来自滤波器，圆盘与板姿态叠上最近一帧观测到的机体倾斜）、`auto_aim_test` 看指令与曲线
 - 测试工具全部只读；`auto_aim_test` 把即将发出的 31 字节帧折算成 `tx/*` 键推给 PlotJuggler，配合 `err/*` 可以直接看“指令减云台”还差多少
 - 画面配色统一语义：绿框本帧检测、深绿框滤波位置、红框红点击打位置、灰框检出但未解算；常量定义在 `viz.hpp`，四个工具不再各写一份
 - 标定链同样按职责拆分：`timestamp_check` 看时间、`detector_tuning` 调检测、`capture` + `camera_calib` 标内参

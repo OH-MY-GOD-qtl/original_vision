@@ -1,6 +1,6 @@
 // 板面姿态诊断：画出检测到的完整板姿态三轴，并与 yaw-only 跟踪模型对照，按 q 退出
 // 装正时 roll 应约为 0、n_pitch 应约为 +22°（armor_tilt_deg - 90）；偏离就说明板子歪了
-// 深绿框的位置来自滤波器，姿态取最近一帧的观测然后转到四块板各自的方向
+// 深绿框的圆心来自滤波器，圆盘与板姿态用最近一帧观测到的机体倾斜
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -31,7 +31,7 @@ int main(int, char *argv[])
 
     cv::namedWindow("tracker_test_pitch_roll", cv::WINDOW_NORMAL);
 
-    Eigen::Matrix3d attitude = Eigen::Matrix3d::Identity(); // 最近一帧观测到的板面姿态
+    Eigen::Matrix3d body = Eigen::Matrix3d::Identity(); // 最近一帧推断出的机体倾斜，丢失期间沿用
 
     vision::Frame frame;
     while (true)
@@ -44,7 +44,7 @@ int main(int, char *argv[])
         for (auto &armor : armors)
             solver.solve(armor);
 
-        const auto tracked = tracker.track(armors, frame.timestamp);
+        auto tracked = tracker.track(armors, frame.timestamp);
 
         bool attitude_taken = false; // 完整姿态只取本帧第一块板，四块板刚性连在一起
         for (size_t i = 0; i < armors.size(); ++i)
@@ -83,24 +83,25 @@ int main(int, char *argv[])
             std::printf("#%zu %.4fm roll %+.2f  n_pitch %+.2f  repr %.2fpx\n", i, armor.xyz.norm(),
                         roll, n_pitch, repr);
 
-            if (!attitude_taken)
+            if (!attitude_taken) // 用本帧第一块板推断机体倾斜
             {
-                attitude = armor.rotation;
+                const double a = armor.yaw + 3.14159265358979323846; // 模型 +z 指向板内
+                const Eigen::Matrix3d level =
+                    Eigen::AngleAxisd(a, Eigen::Vector3d::UnitY()).toRotationMatrix();
+                body = armor.rotation * level.transpose(); // 除掉方位角，剩下的就是倾斜
                 attitude_taken = true;
             }
         }
 
-        // 深绿：位置来自滤波器，姿态用最近一帧的观测绕竖直轴转到四块板各自的方向
-        if (tracked)
+        if (tracked) // 深绿：滤波器的圆心与转角，叠上最近一帧观测到的机体倾斜
+        {
+            tracked->body_rotation = body;
             for (int i = 0; i < tracked->count; ++i)
-            {
-                const Eigen::Matrix3d rotation =
-                    Eigen::AngleAxisd(i * vision::plate_spacing(tracked->count),
-                                      Eigen::Vector3d::UnitY()) *
-                    attitude;
-                vision::draw_quad(frame.img, solver.project(tracked->armor(0.0, i), rotation),
-                                  vision::color_tracked);
-            }
+                vision::draw_quad(
+                    frame.img,
+                    solver.project(tracked->armor(0.0, i), tracked->armor_rotation(0.0, i)),
+                    vision::color_tracked);
+        }
 
         cv::imshow("tracker_test_pitch_roll", frame.img);
         if (cv::waitKey(1) == 'q')
