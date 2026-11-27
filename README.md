@@ -178,7 +178,8 @@ target.armor(t, i)
 ### 可观测性：每个模块一个观察窗
 
 - 六个测试工具按“流水线切在第 N 个模块”排列：`camera_test` → `detector_test` → `solver_test` → `tracker_test` → `auto_aim_test`；`tracker_test_pitch_roll` 与 `tracker_test` 同级，专看板面姿态；越靠后包含越多上游模块
-- 四个可视化工具分工不重叠：`solver_test` 看解算（板面法线指向相机说明角点定义和顺序都对）、`tracker_test` 看几何估计（圆心、圆周、转速）、`tracker_test_pitch_roll` 看板面姿态（三轴、roll、额外 pitch；深绿框的圆心来自滤波器，圆盘与板姿态叠上最近一帧观测到的机体倾斜）、`auto_aim_test` 看指令与曲线
+- 六个工具都开窗口，其中四个做估计量的诊断对照：`solver_test` 看解算（板面法线指向相机说明角点定义和顺序都对）、`tracker_test` 看几何估计（圆心、圆周、转速）、`tracker_test_pitch_roll` 看板面姿态（三轴、roll、额外 pitch；深绿框的圆心来自滤波器，圆盘与板姿态叠上最近一帧观测到的机体倾斜）、`auto_aim_test` 看指令与曲线
+- 剩下两个只看上游原始结果：`camera_test` 是取流，`detector_test` 是检测框与 `detect` 耗时
 - 测试工具全部只读；`auto_aim_test` 把即将发出的 31 字节帧折算成 `tx/*` 键推给 PlotJuggler，配合 `err/*` 可以直接看“指令减云台”还差多少
 - 画面配色统一语义：绿框本帧检测、深绿框滤波位置、红框红点击打位置；辅助图元（板面法线、估计圆周、圆心、上屏文字、板面三轴）与它们并列放在 `viz.hpp`，**测试工具里不存在任何 `cv::Scalar(...)` 字面量**
 - 标定链同样按职责拆分：`timestamp_check` 看时间、`detector_tuning` 调检测、`capture` + `camera_calib` 标内参
