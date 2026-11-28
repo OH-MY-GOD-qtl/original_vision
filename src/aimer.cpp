@@ -79,6 +79,7 @@ Command Aimer::aim(
 
     last_command_.is_empty = true; // 目标丢了，但停留和归零仍由视觉接管
     last_command_.shoot = false;   // 丢目标立刻停火，别把上一帧的 mode 2 带下去
+    on_target_since_ = t;          // 丢失期不算对准时间，否则重新捕获会直接开火
     last_command_.miss = 0.0;      // 停留期没有对准这回事，上屏也不该留旧值
     last_command_.on_target_s = 0.0;
     last_command_.yaw_vel = 0.0;   // 没有目标就没有前馈，否则云台会按旧速度一直漂
