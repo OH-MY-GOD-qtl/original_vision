@@ -1,6 +1,6 @@
 # 鼎行·双创战队 自瞄骨架
 
-机器人视觉自瞄的工程骨架：相机、检测、解算、跟踪、瞄准、串口收发均已实现，开火判定待接。
+机器人视觉自瞄的工程骨架：相机、检测、解算、跟踪、瞄准、开火门、串口收发均已实现。
 
 链路、接口、配置、构建与标定工具都已就位。
 
@@ -12,7 +12,7 @@
 | `Detector` | ✅ 已实现 | 图像 → 装甲板像素角点（传统色差法，参数待真机标定） |
 | `Solver` | ✅ 已实现 | 像素角点 → 世界系坐标（IPPE PnP + 手眼变换） |
 | `Tracker` | ✅ 已实现 | 多帧装甲板 → 唯一目标（8 维旋转卡尔曼：圆心 + 转角） |
-| `Aimer` | ✅ 已实现 | 预瞄点外推 + 重力补偿 + 端到端延迟补偿；开火判定未接 |
+| `Aimer` | ✅ 已实现 | 预瞄点外推 + 重力补偿 + 端到端延迟补偿；开火门：光轴偏差折算成弹着点横向距离，连续达标才置 `shoot` |
 | `Gimbal` | ✅ 已实现 | 指令 ↔ 下位机串口（115200 8N1，CRC16） |
 
 ## 数据流
@@ -48,7 +48,8 @@ cmake --build build -j
 ./build/tracker_test configs/auto_aim.yaml                # 跟踪可视化：绿框检测 / 深绿框滤波 / 红框红点击打位置，按 q 退出
 ./build/tracker_test_pitch_roll configs/auto_aim.yaml     # 板面姿态诊断：三轴 + roll / n_pitch + yaw-only 重建残差，按 q 退出
 ./build/auto_aim_test configs/auto_aim.yaml               # 全链路：画面 + 推 PlotJuggler，红框红点击打位置，不发指令
-./build/apps/auto_aim configs/auto_aim.yaml               # 总链路（开火判定未接，其余已通）
+./build/aimer_test configs/auto_aim.yaml                  # 开火门真机：miss / on_target / shoot 上屏，推 PlotJuggler，不发指令
+./build/apps/auto_aim configs/auto_aim.yaml               # 总链路，下发 mode 0 / 1 / 2
 ./build/calibration/timestamp_check configs/auto_aim.yaml # 时间戳链路自检
 ./build/calibration/detector_tuning configs/auto_aim.yaml # 检测参数标定，ESC 退出
 ./build/calibration/capture configs/auto_aim.yaml configs/calibration.yaml assets/calib # 采集标定图
@@ -168,6 +169,10 @@ target.armor(t, i)
 - 前馈 `yaw_vel` / `pitch_vel` 是预瞄点的光轴角速度：对预瞄模型在 `hit` 前后各取 5ms 做中心差分，实测与解析导数差 0.06%
 - **不能用帧间差分**：换板时光轴瞬跳 3.33°，6ms 帧间隔会算出 550°/s 的假尖峰；模型差分与帧率无关，也不受换板影响。二阶导仍填 0
 - 无目标时先原位停留 `lost_hold_ms`，再按 `return_deg_per_s` 缓慢归零；**两轴都回到 0 后 `mode` 发 0，把云台交还电控**；首帧以云台当前姿态为原位，避免上电无目标直接下发 0,0 把云台拽向世界零点
+- **开火门在 `Aimer::aim` 里，不在 `solve` 里**：判据是「云台现在指的方向」与「指令要求的方向」的夹角，后者只有 `aim()` 手里有云台实测姿态。偏差折算成弹着点的**横向距离** `distance · tan(err)` 再比阈值 —— 用角度阈值会让同一个数在 3m 和 7m 代表不同的物理量（板半高 27.5mm 在 5m 只张 0.31°）
+- 夹角用 `atan2(|cross|, dot)` 而不是 `acos(dot)`：小角度下 `acos` 的精度会掉到 $\sqrt{\epsilon}$ 级，而开火门正好工作在 0.3° 量级
+- 开火要迟钝、停火要立刻：条件破了就把 `on_target_since_` 重置，条件成立够 `fire_delay_ms` 才开火；丢目标那一条分支直接 `shoot = false`，不让上一帧的 mode 2 顺带到停留期
+- **换板瞬间不打是几何决定的，不是额外代码**：`best_plate` 换板时指令跳 3.33°，5m 处等于 291mm，远超 `fire_miss_mm`，门自己关掉，计时也跟着重置
 
 ### 通信：定长帧、非阻塞读、离线可跑
 
@@ -179,6 +184,7 @@ target.armor(t, i)
 ### 可观测性：每个模块一个观察窗
 
 - 六个测试工具按“流水线切在第 N 个模块”排列：`camera_test` → `detector_test` → `solver_test` → `tracker_test` → `auto_aim_test`；`tracker_test_pitch_roll` 与 `tracker_test` 同级，专看板面姿态；越靠后包含越多上游模块
+- 第七个 `aimer_test` 专看开火门：`miss`（云台当前方向与指令的横向偏差）、`on_target` 已持续时长、`shoot` 翻转，同时推 `fire/*` 到 PlotJuggler；`fire_miss_mm` 就按近 100 帧的中位数（稳态偏差）与最大值（对准瞬间的抖动）来定
 - 六个工具都开窗口，其中四个做估计量的诊断对照：`solver_test` 看解算（板面法线指向相机说明角点定义和顺序都对）、`tracker_test` 看几何估计（圆心、圆周、转速）、`tracker_test_pitch_roll` 看板面姿态（三轴、roll、额外 pitch；深绿框的圆心来自滤波器，圆盘与板姿态叠上最近一帧观测到的机体倾斜）、`auto_aim_test` 看指令与曲线
 - 剩下两个只看上游原始结果：`camera_test` 是取流，`detector_test` 是检测框与 `detect` 耗时
 - 测试工具全部只读；`auto_aim_test` 把即将发出的 29 字节帧折算成 `tx/*` 键推给 PlotJuggler，配合 `err/*` 可以直接看“指令减云台”还差多少
@@ -191,8 +197,8 @@ target.armor(t, i)
 - 最直白的直线代码，不为抽象而抽象；理想环境不加防御：SDK 返回码、空指针、单相机 `Finalize` 一律不兜底
 - 单位在边界处转换：配置尽量用工程单位（ms、mm、度、m/s），模块内部统一用秒、米、弧度
 - 注释一行一条贴代码，不留多行注释块；超过 100 列的行要收掉
-- 已闭环：取流 → 检测 → 解算 → 跟踪 → 弹道 → 串口收发
-- 未接：开火判定、`yaw_acc` / `pitch_acc` 二阶前馈
+- 已闭环：取流 → 检测 → 解算 → 跟踪 → 弹道 → 开火门 → 串口收发
+- 未接：`yaw_acc` / `pitch_acc` 二阶前馈
 
 ## 坐标与角度约定
 
@@ -276,7 +282,7 @@ target.armor(t, i)
 | `predict/theta_deg` | 装甲板在圆上的方位角，换板时会跳 `360 / armor_count` |
 | `predict/omega_deg` | 估计的转速，度/秒 |
 | `tx/mode` | 即将发出的帧里的模式位：0 不控制 / 1 控制不开火 / 2 控制并开火 |
-| `tx/shoot` / `tx/is_empty` | 本地标记，**不再进帧**：shoot 恒 0（开火判定未接），is_empty = 目标丢失 |
+| `tx/shoot` / `tx/is_empty` | 本地标记，**不再进帧**：shoot 来自开火门（经 `mode` 下发），is_empty = 目标丢失 |
 | `tx/yaw_deg` `tx/pitch_deg` `tx/dist` | 即将发出的目标绝对角与距离 |
 | `tx/yaw_vel_deg` `tx/pitch_vel_deg` | 指令角速度，度/秒 |
 | `tx/yaw_acc_deg` `tx/pitch_acc_deg` | 二阶导，度/秒²，目前恒 0 |
@@ -284,6 +290,11 @@ target.armor(t, i)
 | `gimbal/yaw_vel_deg` `pitch_vel_deg` | 云台回传的角速度，度/秒 |
 | `err/yaw_deg` `pitch_deg` | 指令减云台，也就是云台还差多少，度 |
 | `gimbal/bullet_speed` | 回传弹速 |
+| `fire/miss_mm` | 云台当前方向与指令的横向偏差，就是开火门的判据本身，mm |
+| `fire/miss_med_mm` `miss_max_mm` | 近 100 帧 miss 的中位数与最大值（只有 `aimer_test` 推） |
+| `fire/err_deg` | 同一个偏差折成角度，度 |
+| `fire/aim_ms` | 连续对准已持续多久，ms |
+| `fire/shoot` | 开火门输出（0/1），经 `mode` 下发 |
 
 串口上下行都是弧度，**推出去的所有角量都折成度**：带 `_deg` 的是度，角速度是度/秒，
 角加速度是度/秒²。
@@ -298,7 +309,7 @@ target.armor(t, i)
 
 ## 待办
 
-按顺序补齐：开火判定；`latency_ms` 的 12.0 是估值，要打运动靶标定一次。
+按顺序补齐：`latency_ms` 的 12.0 是估值，要打运动靶标定一次；`fire_miss_mm` / `fire_delay_ms` 也一样，先看真机 `err/*` 分布再收。
 
 速度前馈（`yaw_vel` / `pitch_vel`）已接，标定后再看是否需要二阶导。
 
