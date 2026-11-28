@@ -46,7 +46,6 @@ cmake --build build -j
 ./build/detector_test configs/auto_aim.yaml               # 检测结果叠加到画面并打印 detect 耗时，按 q 退出
 ./build/solver_test configs/auto_aim.yaml                 # 解算结果：距离 / 坐标 / 角度 / 重投影误差 + 噪声统计，按 q 退出
 ./build/tracker_test configs/auto_aim.yaml                # 跟踪可视化：绿框检测 / 深绿框滤波 / 红框红点击打位置，按 q 退出
-./build/tracker_test_pitch_roll configs/auto_aim.yaml     # 板面姿态诊断：三轴 + roll / n_pitch + yaw-only 重建残差，按 q 退出
 ./build/auto_aim_test configs/auto_aim.yaml               # 全链路：画面 + 推 PlotJuggler，红框红点击打位置，不发指令
 ./build/aimer_test configs/auto_aim.yaml                  # 开火门真机：miss / on_target / shoot 上屏，推 PlotJuggler，不发指令
 ./build/apps/auto_aim configs/auto_aim.yaml               # 总链路，下发 mode 0 / 1 / 2
@@ -113,7 +112,7 @@ third_party/   海康 MVS SDK
 - `project()` 是 `solve()` 的逆变换（世界系 → 俯仰系 → 相机系 → 像素），只给可视化用，不作为精度依据。两个重载：给 `yaw`，或给完整的模型系 → 世界系旋转；后者用于把观测到的 roll 与额外 pitch 一起画出来
 - `solver_test` 终端逐帧打印每块板的距离、世界坐标、yaw / pitch / board 与**重投影误差**：把解算结果用 `project()` 投回像素，与检测角点的最大偏差。**小于 1px 说明角点与模型都干净，大于 3px 说明角点不准或根本不是装甲板**；它不参与任何判定，只供观察
 - `solver_test` 还把静止目标的距离与 yaw 攒成 100 帧一批，打印均值 ± 标准差 —— 这两个 sigma 就是 `track_measure_noise` / `track_yaw_noise` 该配的值（量的时候板子必须固定不动）
-- `Armor::rotation` 存完整的**模型系 → 世界系**旋转，三列就是三根模型轴在世界系的像；`yaw` 由它导出。跟踪仍只用 `yaw`，roll 与额外 pitch 不进滤波，只供诊断
+- `Armor::yaw` 只由 PnP 旋转的第三列（模型 +z 的像）取负、转到世界系后取 `atan2` 得到；roll 与额外 pitch 全链路不用，也不进滤波
 - 解算失败不抛异常，`Armor::solved` 保持 `false`，下游跳过
 
 ### 模块边界：共享类型头是唯一耦合面
@@ -144,7 +143,6 @@ third_party/   海康 MVS SDK
 ### 跟踪建模：圆心 + 转角，而不是自由板
 
 - 装甲板固定在底盘四周的圆上，所以跟踪的是圆心与转角；半径取 `armor_radius`，板子尺寸固定所以写死，不参与估计
-- `Target::body_rotation` 把「圆盘 + 板姿态」放进同一个倾斜里：`armor()` / `armor_velocity()` 先算机体 x-z 平面上的局部坐标再乘它，`armor_rotation()` 也左乘它。`Tracker` 恒填单位阵（认为圆水平），只有诊断工具会按观测填真实倾斜 —— 否则机体一歪，四块板的位置和朝向就各错各的
 - 状态 8 维 `[cx cy cz vx vy vz theta omega]`，`theta` 是装甲板在圆上的方位，也是板面朝向；观测是装甲板世界坐标（3）+ 板面角度（1），位置对转角有耦合，雅可比里 $\partial h/\partial\theta = r$
 - 换板不是“丢目标重新跟”：相邻两块夹角 `360 / armor_count`，转角用 `remainder` 折到同一分支，看到另一块时先把转角对齐，位置和角度一起跳，转速不受影响
 - 预瞄沿圆周走 `target.armor(flight + latency, plate)`，自转目标的下一个击打点在圆上，而不是直线外推
@@ -171,7 +169,7 @@ target.armor(t, i)
 - 无目标时先原位停留 `lost_hold_ms`，再按 `return_deg_per_s` 缓慢归零；**两轴都回到 0 后 `mode` 发 0，把云台交还电控**；首帧以云台当前姿态为原位，避免上电无目标直接下发 0,0 把云台拽向世界零点
 - **开火门在 `Aimer::aim` 里，不在 `solve` 里**：判据是「云台现在指的方向」与「指令要求的方向」的夹角，后者只有 `aim()` 手里有云台实测姿态。偏差折算成弹着点的**横向距离** `distance · tan(err)` 再比阈值 —— 用角度阈值会让同一个数在 3m 和 7m 代表不同的物理量（板半高 27.5mm 在 5m 只张 0.31°）
 - 夹角用 `atan2(|cross|, dot)` 而不是 `acos(dot)`：小角度下 `acos` 的精度会掉到 $\sqrt{\epsilon}$ 级，而开火门正好工作在 0.3° 量级
-- 开火要迟钝、停火要立刻：条件破了就把 `on_target_since_` 重置，条件成立够 `fire_delay_ms` 才开火；丢目标那一条分支直接 `shoot = false`，不让上一帧的 mode 2 顺带到停留期
+- 开火要迟钝、停火要立刻：条件破了就把 `on_target_since_` 重置，条件成立够 `fire_delay_ms` 才开火；丢目标那一条分支直接 `shoot = false` 并清零计时，不让上一帧的 mode 2 或旧计时顺带到重新捕获
 - **换板瞬间不打是几何决定的，不是额外代码**：`best_plate` 换板时指令跳 3.33°，5m 处等于 291mm，远超 `fire_miss_mm`，门自己关掉，计时也跟着重置
 
 ### 通信：定长帧、非阻塞读、离线可跑
@@ -183,12 +181,13 @@ target.armor(t, i)
 
 ### 可观测性：每个模块一个观察窗
 
-- 六个测试工具按“流水线切在第 N 个模块”排列：`camera_test` → `detector_test` → `solver_test` → `tracker_test` → `auto_aim_test`；`tracker_test_pitch_roll` 与 `tracker_test` 同级，专看板面姿态；越靠后包含越多上游模块
-- 第七个 `aimer_test` 专看开火门：`miss`（云台当前方向与指令的横向偏差）、`on_target` 已持续时长、`shoot` 翻转，同时推 `fire/*` 到 PlotJuggler；`fire_miss_mm` 就按近 100 帧的中位数（稳态偏差）与最大值（对准瞬间的抖动）来定
-- 六个工具都开窗口，其中四个做估计量的诊断对照：`solver_test` 看解算（板面法线指向相机说明角点定义和顺序都对）、`tracker_test` 看几何估计（圆心、圆周、转速）、`tracker_test_pitch_roll` 看板面姿态（三轴、roll、额外 pitch；深绿框的圆心来自滤波器，圆盘与板姿态叠上最近一帧观测到的机体倾斜）、`auto_aim_test` 看指令与曲线
+- 五个测试工具按“流水线切在第 N 个模块”排列：`camera_test` → `detector_test` → `solver_test` → `tracker_test` → `auto_aim_test`；越靠后包含越多上游模块
+- 第六个 `aimer_test` 专看开火门：`miss`（云台当前方向与指令的横向偏差）、`on_target` 已持续时长、`shoot` 翻转，同时推 `fire/*` 到 PlotJuggler；`fire_miss_mm` 就按近 100 帧的中位数（稳态偏差）与最大值（对准瞬间的抖动）来定
+- 六个工具都开窗口，其中三个做估计量的诊断对照：`solver_test` 看解算（板面法线指向相机说明角点定义和顺序都对）、`tracker_test` 看几何估计（圆心、圆周、转速）、`auto_aim_test` 看指令与曲线
 - 剩下两个只看上游原始结果：`camera_test` 是取流，`detector_test` 是检测框与 `detect` 耗时
 - 测试工具全部只读；`auto_aim_test` 把即将发出的 29 字节帧折算成 `tx/*` 键推给 PlotJuggler，配合 `err/*` 可以直接看“指令减云台”还差多少
-- 画面配色统一语义：绿框本帧检测、深绿框滤波位置、红框红点击打位置；辅助图元（板面法线、估计圆周、圆心、上屏文字、板面三轴）与它们并列放在 `viz.hpp`，**测试工具里不存在任何 `cv::Scalar(...)` 字面量**
+- 画面配色统一语义：绿框本帧检测、深绿框滤波位置、红框红点击打位置；辅助图元（板面法线、估计圆周、圆心、上屏文字）与它们并列放在 `viz.hpp`，**`test/` 里不存在任何 `cv::Scalar(...)` 字面量**
+- **`calibration/` 不在此列**：标定工具画的是自己的提示（棋盘格、灯条矩形、滑动条预览），配色就地写字面量，不走 `viz.hpp`
 - 标定链同样按职责拆分：`timestamp_check` 看时间、`detector_tuning` 调检测、`capture` + `camera_calib` 标内参
 - 因为配置与算法只有一份，观察窗里看到的就是总链路里实际跑的东西
 
