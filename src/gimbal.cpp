@@ -44,6 +44,8 @@ struct __attribute__((packed)) FrameToGimbal
 static_assert(sizeof(FrameFromGimbal) == 28, "接收帧必须是 28 字节");
 static_assert(sizeof(FrameToGimbal) == 29, "发送帧必须是 29 字节");
 
+constexpr char frame_head[] = "DX"; // 帧头，收发双向，只此一份
+
 // CRC16：查表右移，反射多项式 0x8408，初值 0xFFFF，无最终异或
 uint16_t crc16(const uint8_t *data, size_t len)
 {
@@ -134,10 +136,10 @@ void Gimbal::read()
 
     while (!rx_.empty())
     {
-        const size_t head = rx_.find("DX");
+        const size_t head = rx_.find(frame_head);
         if (head == std::string::npos)
         {
-            const bool keep = rx_.back() == 'D'; // 末尾的 'D' 可能是下一帧的帧头
+            const bool keep = rx_.back() == frame_head[0]; // 末尾的 'D' 可能是下一帧的帧头
             rx_.erase(0, rx_.size() - (keep ? 1 : 0));
             return;
         }
@@ -174,8 +176,7 @@ void Gimbal::send(const Command &command)
         return; // 离线模式，无处可发
 
     FrameToGimbal frame{};
-    frame.head[0] = 'D';
-    frame.head[1] = 'X';
+    std::memcpy(frame.head, frame_head, sizeof frame.head);
     frame.mode = mode_of(command);
     frame.yaw = static_cast<float>(command.yaw);
     frame.yaw_vel = static_cast<float>(command.yaw_vel);
