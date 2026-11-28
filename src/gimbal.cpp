@@ -1,6 +1,7 @@
 #include "gimbal.hpp"
 
 #include <array>
+#include <cstdint>
 #include <cstring>
 #include <stdexcept>
 
@@ -13,11 +14,10 @@
 namespace
 {
 
-// 1.1 电控 → 视觉，29 字节，小端
+// 1.1 电控 → 视觉，28 字节，小端
 struct __attribute__((packed)) FrameFromGimbal
 {
     uint8_t head[2];
-    uint8_t mode;
     float yaw;
     float yaw_vel;
     float pitch;
@@ -43,7 +43,7 @@ struct __attribute__((packed)) FrameToGimbal
     uint16_t crc16;
 };
 
-static_assert(sizeof(FrameFromGimbal) == 29, "接收帧必须是 29 字节");
+static_assert(sizeof(FrameFromGimbal) == 28, "接收帧必须是 28 字节");
 static_assert(sizeof(FrameToGimbal) == 31, "发送帧必须是 31 字节");
 
 // CRC16：查表右移，反射多项式 0x8408，初值 0xFFFF，无最终异或
@@ -155,7 +155,6 @@ void Gimbal::read()
         if (crc16(reinterpret_cast<const uint8_t *>(&frame), sizeof frame - 2) != frame.crc16)
             continue;
 
-        mode_ = frame.mode;
         yaw_ = frame.yaw;
         pitch_ = frame.pitch;
         yaw_vel_ = frame.yaw_vel;

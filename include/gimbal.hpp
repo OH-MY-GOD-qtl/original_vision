@@ -1,6 +1,5 @@
 #pragma once
 
-#include <cstdint>
 #include <string>
 
 #include "command.hpp"
@@ -31,7 +30,6 @@ class Gimbal
     int fd_ = -1;    // 串口文件描述符
     std::string rx_; // 尚未凑满一帧的残留字节
 
-    uint8_t mode_ = 0;        // 下位机当前模式：0 空闲 1 自瞄 2 小符 3 大符
     double yaw_ = 0.0;        // 相机光轴的世界偏航角，rad
     double pitch_ = 0.0;      // 相机光轴的世界俯仰角，rad，正为向上
     double yaw_vel_ = 0.0;    // 世界偏航角速度，rad/s
