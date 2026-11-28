@@ -169,7 +169,7 @@ void Gimbal::send(const Command &command)
     FrameToGimbal frame{};
     frame.head[0] = 'D';
     frame.head[1] = 'X';
-    frame.mode = command.shoot ? 2 : 1; // 开火决策只走 mode：1 控制云台不开火，2 控制并开火
+    frame.mode = mode_of(command);
     frame.yaw = static_cast<float>(command.yaw);
     frame.yaw_vel = static_cast<float>(command.yaw_vel);
     frame.yaw_acc = static_cast<float>(command.yaw_acc);

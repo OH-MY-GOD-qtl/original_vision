@@ -96,7 +96,7 @@ int main(int, char *argv[])
         const double cmd_yaw_acc = command.yaw_acc * rad2deg;
         const double cmd_pitch_vel = command.pitch_vel * rad2deg;
         const double cmd_pitch_acc = command.pitch_acc * rad2deg;
-        const int mode = command.shoot ? 2 : 1; // 与 Gimbal::send 的 mode 规则一致
+        const int mode = vision::Gimbal::mode_of(command);
         const double time_s =
             std::chrono::duration<double>(frame.timestamp.time_since_epoch()).count();
 

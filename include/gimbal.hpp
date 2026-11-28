@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 
 #include "command.hpp"
@@ -19,6 +20,9 @@ class Gimbal
 
     void read(); // 非阻塞读完串口，状态取最新一帧
     void send(const Command &command);
+
+    // 1 控制云台不开火，2 控制并开火；开火决策只走这一处
+    static uint8_t mode_of(const Command &command) { return command.shoot ? 2 : 1; }
 
     double bullet_speed() const { return bullet_speed_; }
     double yaw() const { return yaw_; }
