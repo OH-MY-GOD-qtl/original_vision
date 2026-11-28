@@ -10,8 +10,6 @@
 namespace
 {
 
-constexpr double deg2rad = 3.14159265358979323846 / 180.0;
-
 // 装甲板四角：灯条中轴线端点，单位 m，y 朝下，左上 右上 右下 左下
 // tilt 是板面相对竖直的倾角，上边缘后仰时为正
 std::vector<cv::Point3f> model_points(double gap_m, double length_m, double tilt)

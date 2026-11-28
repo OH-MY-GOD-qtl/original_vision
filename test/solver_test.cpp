@@ -17,7 +17,7 @@ namespace
 {
 
 constexpr int sample_count = 100; // 噪声统计窗口，165fps 下约 0.6 秒；量的时候要把板子固定住
-constexpr double rad2deg = 180.0 / CV_PI; // 上屏才转度
+using vision::rad2deg;            // 上屏才转度
 
 // 均值与总体标准差
 void print_stats(const std::vector<double> &samples, const char *name, const char *unit)

@@ -26,7 +26,7 @@ struct Target
 };
 
 // 相邻两块板的夹角，rad
-inline double plate_spacing(int count) { return 2 * 3.14159265358979323846 / count; }
+inline double plate_spacing(int count) { return 2 * pi / count; }
 
 inline double Target::armor_yaw(double t, int i) const
 {

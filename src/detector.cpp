@@ -1,4 +1,5 @@
 #include "detector.hpp"
+#include "angle.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -34,7 +35,7 @@ double tilt(const cv::RotatedRect &bar)
 {
     cv::Point2f top, bottom;
     endpoints(bar, top, bottom);
-    return std::atan2(bottom.x - top.x, bottom.y - top.y) * 180.0 / CV_PI;
+    return std::atan2(bottom.x - top.x, bottom.y - top.y) * vision::rad2deg;
 }
 
 // 四角：左上 → 右上 → 右下 → 左下

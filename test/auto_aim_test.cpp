@@ -25,8 +25,8 @@
 namespace
 {
 
-constexpr double rad2deg = 180.0 / CV_PI; // 串口上下行都是弧度，只有上屏才转度
-constexpr double lead_scale = 1.0;        // 调试用：把击打点相对当前装甲板的位移放大，1 为真实值
+using vision::rad2deg;             // 串口上下行都是弧度，只有上屏才转度
+constexpr double lead_scale = 1.0; // 调试用：把击打点相对当前装甲板的位移放大，1 为真实值
 
 } // namespace
 

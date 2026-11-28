@@ -60,7 +60,7 @@ int main(int, char *argv[])
             std::vector<cv::Point> ring; // polylines 只收整数点
             for (int i = 0; i <= 36; ++i)
             {
-                const double a = i * CV_PI / 18;
+                const double a = i * vision::pi / 18;
                 const Eigen::Vector3d p = tracked->center + tracked->radius * Eigen::Vector3d(
                                                                 std::sin(a), 0, std::cos(a));
                 const auto corner = solver.project(p, a);

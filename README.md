@@ -47,7 +47,7 @@ cmake --build build -j
 ./build/solver_test configs/auto_aim.yaml                 # 解算结果：距离 / 坐标 / 角度 / 重投影误差 + 噪声统计，按 q 退出
 ./build/tracker_test configs/auto_aim.yaml                # 跟踪可视化：绿框检测 / 深绿框滤波 / 红框红点击打位置，按 q 退出
 ./build/auto_aim_test configs/auto_aim.yaml               # 全链路：画面 + 推 PlotJuggler，红框红点击打位置，不发指令
-./build/aimer_test configs/auto_aim.yaml                  # 开火门真机：miss / on_target / shoot 上屏，推 PlotJuggler，不发指令
+./build/aimer_test configs/auto_aim.yaml                  # 开火门真机：miss / aim_ms / shoot 上屏，推 PlotJuggler，不发指令
 ./build/apps/auto_aim configs/auto_aim.yaml               # 总链路，下发 mode 0 / 1 / 2
 ./build/calibration/timestamp_check configs/auto_aim.yaml # 时间戳链路自检
 ./build/calibration/detector_tuning configs/auto_aim.yaml # 检测参数标定，ESC 退出
@@ -138,7 +138,7 @@ third_party/   海康 MVS SDK
 - `DetectorParams` 在 `detector.hpp` 定义一次：生产链路读它，`detector_tuning` 通过 `params()` / `set_params()` 复用同一套算法，不在工具里复制第二份
 - 检测四步（`lightbar_mask` / `close` / `find_lightbars` / `pair`）单独暴露，只为让调参工具看中间结果；生产链路仍然是一句 `detect()`
 - 标定拆成两步：`capture` 负责摆姿势采集（识别到角点才允许存图），`camera_calib` 负责反复重算，结果打印成可直接粘贴的 YAML
-- 重复实现一律收口：四角求中心只有 `center_of` 一份，角度换算与「法线朝向 → 板面旋转」全在 `angle.hpp`（`direction_of` / `angles_of` / `plate_rotation`），重力进 YAML
+- 重复实现一律收口：四角求中心只有 `center_of` 一份，角度换算与「法线朝向 → 板面旋转」全在 `angle.hpp`（`pi` / `deg2rad` / `rad2deg` / `direction_of` / `angles_of` / `plate_rotation`），重力进 YAML
 
 ### 跟踪建模：圆心 + 转角，而不是自由板
 
@@ -182,7 +182,7 @@ target.armor(t, i)
 ### 可观测性：每个模块一个观察窗
 
 - 五个测试工具按“流水线切在第 N 个模块”排列：`camera_test` → `detector_test` → `solver_test` → `tracker_test` → `auto_aim_test`；越靠后包含越多上游模块
-- 第六个 `aimer_test` 专看开火门：`miss`（云台当前方向与指令的横向偏差）、`on_target` 已持续时长、`shoot` 翻转，同时推 `fire/*` 到 PlotJuggler；`fire_miss_mm` 就按近 100 帧的中位数（稳态偏差）与最大值（对准瞬间的抖动）来定
+- 第六个 `aimer_test` 专看开火门：`miss`（云台当前方向与指令的横向偏差）、`aim_s` 已持续时长、`shoot` 翻转，同时推 `fire/*` 到 PlotJuggler；`fire_miss_mm` 就按近 100 帧的中位数（稳态偏差）与最大值（对准瞬间的抖动）来定
 - 六个工具都开窗口，其中三个做估计量的诊断对照：`solver_test` 看解算（板面法线指向相机说明角点定义和顺序都对）、`tracker_test` 看几何估计（圆心、圆周、转速）、`auto_aim_test` 看指令与曲线
 - 剩下两个只看上游原始结果：`camera_test` 是取流，`detector_test` 是检测框与 `detect` 耗时
 - 测试工具全部只读；`auto_aim_test` 把即将发出的 29 字节帧折算成 `tx/*` 键推给 PlotJuggler，配合 `err/*` 可以直接看“指令减云台”还差多少

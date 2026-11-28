@@ -28,8 +28,8 @@
 namespace
 {
 
-constexpr double rad2deg = 180.0 / CV_PI; // 上屏才转度
-constexpr size_t window = 100;            // miss 滑动窗口，165fps 下约 0.6 秒
+using vision::rad2deg;         // 上屏才转度
+constexpr size_t window = 100; // miss 滑动窗口，165fps 下约 0.6 秒
 
 // 近段最大值与中位数，两数就能看出稳态偏差和抖动
 std::pair<double, double> max_and_median(std::vector<double> v)
@@ -90,7 +90,7 @@ int main(int, char *argv[])
 
         const double miss_mm = command.miss * 1000.0;
         const double err_deg = std::atan2(command.miss, command.distance) * rad2deg;
-        const double aim_ms = command.on_target_s * 1000.0;
+        const double aim_ms = command.aim_s * 1000.0;
         const int mode = vision::Gimbal::mode_of(command);
 
         if (command.shoot != fired) // 翻转时刻打一行，配合曲线看阈值
