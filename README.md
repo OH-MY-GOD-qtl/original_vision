@@ -165,7 +165,8 @@ target.armor(t, i)
 - 选板只让光轴跳 **3.33°**（四块板在 5m 处只占视场 ±2.3°），不需要滞回
 - `latency_ms` 视觉内部测不出来（`timestamp_check` 只量到帧到手，剩下的全在下游），靠打运动靶标定
 - 重力下坠 $\frac{1}{2}gt^2$ 从 $y$ 减掉（$y$ 朝下，减 $y$ 即抬高），最后才转成世界系 yaw / pitch
-- 输出绝对角与距离；`yaw_vel` / `yaw_acc` 等前馈字段已预留，目前为 0
+- 前馈 `yaw_vel` / `pitch_vel` 是预瞄点的光轴角速度：对预瞄模型在 `hit` 前后各取 5ms 做中心差分，实测与解析导数差 0.06%
+- **不能用帧间差分**：换板时光轴瞬跳 3.33°，6ms 帧间隔会算出 550°/s 的假尖峰；模型差分与帧率无关，也不受换板影响。二阶导仍填 0
 - 无目标时先原位停留 `lost_hold_ms`，再按 `return_deg_per_s` 缓慢归零；首帧以当前云台姿态为原位，避免上电无目标直接下发 0,0 把云台拽向世界零点
 
 ### 通信：定长帧、非阻塞读、离线可跑
@@ -191,7 +192,7 @@ target.armor(t, i)
 - 单位在边界处转换：配置尽量用工程单位（ms、mm、度、m/s），模块内部统一用秒、米、弧度
 - 注释一行一条贴代码，不留多行注释块；超过 100 列的行要收掉
 - 已闭环：取流 → 检测 → 解算 → 跟踪 → 弹道 → 串口收发
-- 未接：`yaw_vel` / `pitch_vel` 前馈（`Command` 字段已留）与开火判定
+- 未接：开火判定、`yaw_acc` / `pitch_acc` 二阶前馈
 
 ## 坐标与角度约定
 
@@ -251,7 +252,7 @@ target.armor(t, i)
   再往上要把 `baud_rate` 抬到 230400 以上
 - 收发两个方向的 `yaw` 都指**相机光轴的世界航向**，大小 yaw 的分配由电控负责
 - `pitch` 向上为正，收发直传
-- 前馈四项（vel / acc）目前填 0；预瞄已经用上 `Target.velocity`，但发出去的角速度前馈还没算
+- 前馈两项（`yaw_vel` / `pitch_vel`）由 `Aimer` 按预瞄模型算出，二阶导仍填 0；目标丢失时强制清零，否则云台会按旧速度一直漂
 - **`com_port` 留空即离线模式**：不打开串口，`read()` 不更新姿态（yaw/pitch 恒为 0）、
   `send()` 直接丢弃指令。没接电控时也能跑 `detector_test` / `solver_test` / `tracker_test`
 
@@ -276,7 +277,8 @@ target.armor(t, i)
 | `predict/omega_deg` | 估计的转速，度/秒 |
 | `tx/mode` / `tx/shoot` / `tx/is_empty` | 即将发出的帧里的模式位与标志位 |
 | `tx/yaw_deg` `tx/pitch_deg` `tx/dist` | 即将发出的目标绝对角与距离 |
-| `tx/yaw_vel_deg` `tx/yaw_acc_deg` `tx/pitch_vel_deg` `tx/pitch_acc_deg` | 前馈项，度制，目前恒 0 |
+| `tx/yaw_vel_deg` `tx/pitch_vel_deg` | 指令角速度，度/秒 |
+| `tx/yaw_acc_deg` `tx/pitch_acc_deg` | 二阶导，度/秒²，目前恒 0 |
 | `gimbal/yaw_deg` `pitch_deg` | 云台当前姿态，度 |
 | `gimbal/yaw_vel_deg` `pitch_vel_deg` | 云台回传的角速度，度/秒 |
 | `err/yaw_deg` `pitch_deg` | 指令减云台，也就是云台还差多少，度 |
@@ -295,6 +297,7 @@ target.armor(t, i)
 
 ## 待办
 
-按顺序补齐：`Aimer` 的速度前馈（`yaw_vel` / `pitch_vel`）与开火判定；
-`latency_ms` 的 12.0 是估值，要打运动靶标定一次。
+按顺序补齐：开火判定；`latency_ms` 的 12.0 是估值，要打运动靶标定一次。
+
+速度前馈（`yaw_vel` / `pitch_vel`）已接，标定后再看是否需要二阶导。
 

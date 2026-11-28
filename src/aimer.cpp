@@ -9,6 +9,7 @@ namespace
 {
 
 constexpr double deg2rad = 3.14159265358979323846 / 180.0;
+constexpr double vel_step_s = 0.005; // 前馈中心差分的半步长，预瞄模型是解析的，5ms 已足够准
 
 // 朝 0 走一步，单步不超过 step
 double toward_zero(double value, double step)
@@ -58,6 +59,8 @@ Command Aimer::aim(
     }
 
     last_command_.is_empty = true; // 目标丢了，但停留和归零仍由视觉接管
+    last_command_.yaw_vel = 0.0;   // 没有目标就没有前馈，否则云台会按旧速度一直漂
+    last_command_.pitch_vel = 0.0;
 
     if (std::chrono::duration<double>(t - last_target_).count() < lost_hold_s_)
         return last_command_; // 停留期：保持原位
@@ -91,6 +94,14 @@ Command Aimer::solve(const Target &target, double bullet_speed) const
     command.distance = aim.norm();
     command.flight = flight;
     command.armor_yaw = target.armor_yaw(hit, plate); // 框的朝向按这块板画
+
+    // 前馈：光轴角速度，对预瞄点做中心差分；重力是常数偏置，不进导数
+    // 不用帧间差分：换板时光轴瞬跳 3.33°，6ms 帧间隔会算出 550°/s 的假尖峰
+    const Eigen::Vector2d back = angles_of(target.armor(hit - vel_step_s, plate));
+    const Eigen::Vector2d front = angles_of(target.armor(hit + vel_step_s, plate));
+    command.yaw_vel = (front.x() - back.x()) / (2 * vel_step_s);
+    command.pitch_vel = (front.y() - back.y()) / (2 * vel_step_s);
+
     return command;
 }
 
