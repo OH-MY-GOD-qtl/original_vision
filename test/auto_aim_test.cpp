@@ -97,6 +97,8 @@ int main(int, char *argv[])
         const double cmd_pitch_vel = command.pitch_vel * rad2deg;
         const double cmd_pitch_acc = command.pitch_acc * rad2deg;
         const int mode = vision::Gimbal::mode_of(command);
+        // 三态：跟踪中 / 丢失后仍接管（停留 + 归零）/ 两轴已归零交还云台
+        const char *state = command.is_empty ? (command.control ? "hold" : "return") : "track";
         const double time_s =
             std::chrono::duration<double>(frame.timestamp.time_since_epoch()).count();
 
@@ -162,7 +164,7 @@ int main(int, char *argv[])
 
         cv::putText(frame.img,
                     cv::format("yaw %+.2f  pitch %+.2f  d %.2f  %s", cmd_yaw, cmd_pitch,
-                               command.distance, command.is_empty ? "lost" : "hold"),
+                               command.distance, state),
                     at + cv::Point2f(-200, 34), cv::FONT_HERSHEY_SIMPLEX, 0.7, vision::color_text,
                     2);
         cv::putText(frame.img,
