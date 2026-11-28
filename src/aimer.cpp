@@ -71,6 +71,7 @@ Command Aimer::aim(
     last_command_.distance = 0.0;
     last_command_.flight = 0.0;
     last_command_.armor_yaw = 0.0;
+    last_command_.control = last_command_.yaw != 0.0 || last_command_.pitch != 0.0; // 两轴归零就交还
     return last_command_;
 }
 

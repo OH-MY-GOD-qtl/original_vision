@@ -12,7 +12,7 @@ struct Command
     double flight = 0.0;    // 弹丸飞行时间，s
     double armor_yaw = 0.0; // 弹着时被瞄那块板的朝向，只给可视化用
 
-    // 前馈：等 Tracker 出来再填，现在保持 0
+    // 前馈：光轴角速度，二阶导暂未算
     double yaw_vel = 0.0;
     double yaw_acc = 0.0;
     double pitch_vel = 0.0;
@@ -20,6 +20,7 @@ struct Command
 
     bool shoot = false;    // 是否开火
     bool is_empty = false; // 目标为空（丢失目标）
+    bool control = true;   // 视觉是否接管云台；归零完成后置 false，对应 mode 0
 };
 
 } // namespace vision

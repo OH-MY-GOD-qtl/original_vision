@@ -161,6 +161,13 @@ void Gimbal::read()
     }
 }
 
+uint8_t Gimbal::mode_of(const Command &command)
+{
+    if (!command.control)
+        return 0; // 归零完成，交还云台
+    return command.shoot ? 2 : 1;
+}
+
 void Gimbal::send(const Command &command)
 {
     if (fd_ < 0)
