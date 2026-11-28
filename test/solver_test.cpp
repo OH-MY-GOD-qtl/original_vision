@@ -17,6 +17,7 @@ namespace
 {
 
 constexpr int sample_count = 100; // 噪声统计窗口，165fps 下约 0.6 秒；量的时候要把板子固定住
+constexpr double rad2deg = 180.0 / CV_PI; // 上屏才转度
 
 // 均值与总体标准差
 void print_stats(const std::vector<double> &samples, const char *name, const char *unit)
@@ -68,9 +69,9 @@ int main(int, char *argv[])
 
             const cv::Point2f center = vision::center_of(armor.corners);
             const Eigen::Vector2d angles = vision::angles_of(armor.xyz);
-            const double yaw = angles.x() * 180 / CV_PI;
-            const double pitch = angles.y() * 180 / CV_PI;
-            const double board = armor.yaw * 180 / CV_PI;
+            const double yaw = angles.x() * rad2deg;
+            const double pitch = angles.y() * rad2deg;
+            const double board = armor.yaw * rad2deg;
 
             // 洋红线：板面法线，指向相机方向；它和装甲板方位一致说明角度解算对
             const Eigen::Vector3d normal(std::sin(armor.yaw), 0.0, std::cos(armor.yaw));

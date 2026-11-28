@@ -15,6 +15,13 @@
 #include "tracker.hpp"
 #include "viz.hpp"
 
+namespace
+{
+
+constexpr double rad2deg = 180.0 / CV_PI; // 上屏才转度
+
+} // namespace
+
 int main(int, char *argv[])
 {
     const std::string config_path = argv[1];
@@ -65,10 +72,10 @@ int main(int, char *argv[])
 
             // 俯仰正为向上，装正时应等于 armor_tilt_deg - 90
             const Eigen::Vector3d normal = -z_axis; // 模型 +z 指向板内，取负才是朝外
-            const double n_pitch = -std::asin(normal.y()) * 180 / CV_PI;
+            const double n_pitch = vision::angles_of(normal).y() * rad2deg;
 
             // 板面横向轴偏离水平面的角度，装正时为 0
-            const double roll = std::asin(x_axis.y()) * 180 / CV_PI;
+            const double roll = std::asin(x_axis.y()) * rad2deg;
 
             const double repr = solver.reproj_error(armor); // yaw-only 模型重建的偏差
 
