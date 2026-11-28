@@ -11,6 +11,8 @@ struct Command
     double distance = 0.0;  // 弹道长度，m
     double flight = 0.0;    // 弹丸飞行时间，s
     double armor_yaw = 0.0; // 弹着时被瞄那块板的朝向，只给可视化用
+    double miss = 0.0;        // 云台当前方向与指令的横向偏差，m，开火门的判据
+    double on_target_s = 0.0; // 连续对准已持续多久，s
 
     // 前馈：光轴角速度，二阶导暂未算
     double yaw_vel = 0.0;

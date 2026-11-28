@@ -28,10 +28,15 @@ class Aimer
     double lost_hold_s_;      // 丢失目标后原位停留时长
     double return_rad_per_s_; // 归位角速度
     double latency_s_;        // 曝光中点到云台到位的延迟，s
+    double fire_miss_m_;      // 弹着点横向偏差上限，m，超过就算没对准
+    double fire_delay_s_;     // 连续对准多久才开火，s
+    double fire_min_dist_m_;  // 射程下限，m
+    double fire_max_dist_m_;  // 射程上限，m
     bool started_ = false;    // 首帧已把当前云台姿态当作原位
     Command last_command_{};  // 最近一次发出的指令
     std::chrono::steady_clock::time_point last_target_{}; // 最后一次看到目标的时刻
     std::chrono::steady_clock::time_point last_call_{};   // 上一次调用时刻，用来算步长
+    std::chrono::steady_clock::time_point on_target_since_{}; // 连续对准的起点
 };
 
 } // namespace vision

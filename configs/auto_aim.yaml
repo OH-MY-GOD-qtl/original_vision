@@ -49,6 +49,13 @@ lost_hold_ms: 3000.0
 return_deg_per_s: 30.0
 latency_ms: 12.0            # 曝光中点到云台到位的延迟，ms，打运动靶标定
 
+# ---- 开火 ----
+# 光轴偏差折算到弹着点的横向距离小于 fire_miss_mm，且连续保持 fire_delay_ms 才置 mode 2
+fire_miss_mm: 30.0          # 板半高 27.5，取这个量级才有意义
+fire_delay_ms: 50.0
+fire_min_dist_mm: 1500.0
+fire_max_dist_mm: 7000.0    # min_lightbar_area 对应 6.29m，留一点余量
+
 # ---- 云台 ----
 bullet_speed: 23.0 # 弹速，m/s，回传优先，断线时用这个兜底
 gravity: 9.8 # 重力加速度，m/s²，解算下坠量用

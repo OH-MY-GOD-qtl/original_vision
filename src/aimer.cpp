@@ -33,6 +33,10 @@ Aimer::Aimer(const std::string &config_path)
     lost_hold_s_ = yaml["lost_hold_ms"].as<double>() / 1000.0;
     return_rad_per_s_ = yaml["return_deg_per_s"].as<double>() * deg2rad;
     latency_s_ = yaml["latency_ms"].as<double>() / 1000.0;
+    fire_miss_m_ = yaml["fire_miss_mm"].as<double>() / 1000.0;
+    fire_delay_s_ = yaml["fire_delay_ms"].as<double>() / 1000.0;
+    fire_min_dist_m_ = yaml["fire_min_dist_mm"].as<double>() / 1000.0;
+    fire_max_dist_m_ = yaml["fire_max_dist_mm"].as<double>() / 1000.0;
 }
 
 Command Aimer::aim(
@@ -47,6 +51,7 @@ Command Aimer::aim(
         last_command_.yaw = gimbal_yaw;
         last_command_.pitch = gimbal_pitch;
         last_target_ = t;
+        on_target_since_ = t;
         started_ = true;
     }
 
@@ -54,11 +59,28 @@ Command Aimer::aim(
     {
         last_target_ = t;
         last_command_ = solve(*target, bullet_speed);
+
+        // 开火门：光轴与指令的夹角（atan2 比 acos 在小角度下稳）折算成弹着点横向偏差
+        const Eigen::Vector3d dir_cmd = direction_of(last_command_.yaw, last_command_.pitch);
+        const Eigen::Vector3d dir_gimbal = direction_of(gimbal_yaw, gimbal_pitch);
+        const double err = std::atan2(dir_cmd.cross(dir_gimbal).norm(), dir_cmd.dot(dir_gimbal));
+        const double miss_m = last_command_.distance * std::tan(err);
+        const bool aimed = miss_m < fire_miss_m_ && last_command_.distance > fire_min_dist_m_ &&
+                           last_command_.distance < fire_max_dist_m_;
+        if (!aimed)
+            on_target_since_ = t; // 没对准就重新计时
+        const double aim_s = std::chrono::duration<double>(t - on_target_since_).count();
+        last_command_.shoot = aim_s >= fire_delay_s_;
+        last_command_.miss = miss_m;
+        last_command_.on_target_s = aim_s;
         last_command_.is_empty = false;
         return last_command_;
     }
 
     last_command_.is_empty = true; // 目标丢了，但停留和归零仍由视觉接管
+    last_command_.shoot = false;   // 丢目标立刻停火，别把上一帧的 mode 2 带下去
+    last_command_.miss = 0.0;      // 停留期没有对准这回事，上屏也不该留旧值
+    last_command_.on_target_s = 0.0;
     last_command_.yaw_vel = 0.0;   // 没有目标就没有前馈，否则云台会按旧速度一直漂
     last_command_.pitch_vel = 0.0;
 
