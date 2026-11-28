@@ -171,7 +171,7 @@ target.armor(t, i)
 
 ### 通信：定长帧、非阻塞读、离线可跑
 
-- 收发都是定长紧凑结构体（28 / 31 字节）并用 `static_assert` 锁长度；帧头 `'DX'`、小端、CRC16 查表
+- 收发都是定长紧凑结构体（28 / 29 字节）并用 `static_assert` 锁长度；帧头 `'DX'`、小端、CRC16 查表
 - 读是非阻塞的：一次排空缓冲区，只保留最新一帧，不拖视觉循环
 - `Gimbal` 只管通信，不管弹道；收发的 yaw 都是相机光轴的世界航向，大小 yaw 的分配由电控合成
 - `com_port` 留空即离线模式：不打开串口，`read()` 不更新姿态，`send()` 丢弃指令；没接电控也能跑检测、解算、跟踪可视化
@@ -181,7 +181,7 @@ target.armor(t, i)
 - 六个测试工具按“流水线切在第 N 个模块”排列：`camera_test` → `detector_test` → `solver_test` → `tracker_test` → `auto_aim_test`；`tracker_test_pitch_roll` 与 `tracker_test` 同级，专看板面姿态；越靠后包含越多上游模块
 - 六个工具都开窗口，其中四个做估计量的诊断对照：`solver_test` 看解算（板面法线指向相机说明角点定义和顺序都对）、`tracker_test` 看几何估计（圆心、圆周、转速）、`tracker_test_pitch_roll` 看板面姿态（三轴、roll、额外 pitch；深绿框的圆心来自滤波器，圆盘与板姿态叠上最近一帧观测到的机体倾斜）、`auto_aim_test` 看指令与曲线
 - 剩下两个只看上游原始结果：`camera_test` 是取流，`detector_test` 是检测框与 `detect` 耗时
-- 测试工具全部只读；`auto_aim_test` 把即将发出的 31 字节帧折算成 `tx/*` 键推给 PlotJuggler，配合 `err/*` 可以直接看“指令减云台”还差多少
+- 测试工具全部只读；`auto_aim_test` 把即将发出的 29 字节帧折算成 `tx/*` 键推给 PlotJuggler，配合 `err/*` 可以直接看“指令减云台”还差多少
 - 画面配色统一语义：绿框本帧检测、深绿框滤波位置、红框红点击打位置；辅助图元（板面法线、估计圆周、圆心、上屏文字、板面三轴）与它们并列放在 `viz.hpp`，**测试工具里不存在任何 `cv::Scalar(...)` 字面量**
 - 标定链同样按职责拆分：`timestamp_check` 看时间、`detector_tuning` 调检测、`capture` + `camera_calib` 标内参
 - 因为配置与算法只有一份，观察窗里看到的就是总链路里实际跑的东西
@@ -241,7 +241,7 @@ target.armor(t, i)
 | 方向 | 长度 | 内容 |
 |---|---|---|
 | 电控 → 视觉 | 28 字节 | 相机光轴的世界 yaw/pitch 及角速度、弹速、id |
-| 视觉 → 电控 | 31 字节 | mode、目标绝对 yaw/pitch 及一二阶导、shoot、is_empty |
+| 视觉 → 电控 | 29 字节 | mode（1 控制不开火 / 2 控制并开火）、目标绝对 yaw/pitch 及一二阶导 |
 
 - 帧头 `'D' 'X'`，CRC16 覆盖帧头到校验字段之前，小端存放
 - CRC16：查表右移、反射多项式 `0x8408`、初值 `0xFFFF`、无最终异或（`"123456789"` → `0x6F91`）
@@ -275,7 +275,8 @@ target.armor(t, i)
 | `predict/dist` | 滤波后的距离，与 `target/dist` 对比可看出滤波效果 |
 | `predict/theta_deg` | 装甲板在圆上的方位角，换板时会跳 `360 / armor_count` |
 | `predict/omega_deg` | 估计的转速，度/秒 |
-| `tx/mode` / `tx/shoot` / `tx/is_empty` | 即将发出的帧里的模式位与标志位 |
+| `tx/mode` | 即将发出的帧里的模式位：1 控制不开火 / 2 控制并开火 |
+| `tx/shoot` / `tx/is_empty` | 本地标记，**不再进帧**：shoot 恒 0（开火判定未接），is_empty = 目标丢失 |
 | `tx/yaw_deg` `tx/pitch_deg` `tx/dist` | 即将发出的目标绝对角与距离 |
 | `tx/yaw_vel_deg` `tx/pitch_vel_deg` | 指令角速度，度/秒 |
 | `tx/yaw_acc_deg` `tx/pitch_acc_deg` | 二阶导，度/秒²，目前恒 0 |

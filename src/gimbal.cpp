@@ -27,7 +27,7 @@ struct __attribute__((packed)) FrameFromGimbal
     uint16_t crc16;
 };
 
-// 1.2 视觉 → 电控，31 字节，小端
+// 1.2 视觉 → 电控，29 字节，小端
 struct __attribute__((packed)) FrameToGimbal
 {
     uint8_t head[2];
@@ -38,13 +38,11 @@ struct __attribute__((packed)) FrameToGimbal
     float pitch;
     float pitch_vel;
     float pitch_acc;
-    uint8_t shoot;
-    uint8_t is_empty;
     uint16_t crc16;
 };
 
 static_assert(sizeof(FrameFromGimbal) == 28, "接收帧必须是 28 字节");
-static_assert(sizeof(FrameToGimbal) == 31, "发送帧必须是 31 字节");
+static_assert(sizeof(FrameToGimbal) == 29, "发送帧必须是 29 字节");
 
 // CRC16：查表右移，反射多项式 0x8408，初值 0xFFFF，无最终异或
 uint16_t crc16(const uint8_t *data, size_t len)
@@ -171,17 +169,15 @@ void Gimbal::send(const Command &command)
     FrameToGimbal frame{};
     frame.head[0] = 'D';
     frame.head[1] = 'X';
-    frame.mode = command.shoot ? 2 : 1; // 视觉始终接管：1 控制云台不开火，2 控制并开火
+    frame.mode = command.shoot ? 2 : 1; // 开火决策只走 mode：1 控制云台不开火，2 控制并开火
     frame.yaw = static_cast<float>(command.yaw);
     frame.yaw_vel = static_cast<float>(command.yaw_vel);
     frame.yaw_acc = static_cast<float>(command.yaw_acc);
     frame.pitch = static_cast<float>(command.pitch);
     frame.pitch_vel = static_cast<float>(command.pitch_vel);
     frame.pitch_acc = static_cast<float>(command.pitch_acc);
-    frame.shoot = command.shoot;
-    frame.is_empty = command.is_empty;
     frame.crc16 =
-        crc16(reinterpret_cast<const uint8_t *>(&frame), sizeof frame - 2); // 从帧头算到 is_empty
+        crc16(reinterpret_cast<const uint8_t *>(&frame), sizeof frame - 2); // 从帧头算到 crc16 之前
 
     ::write(fd_, &frame, sizeof frame); // 非阻塞写，电控一时收不下就丢掉这帧，靠帧头 + CRC 重新对齐
 }
