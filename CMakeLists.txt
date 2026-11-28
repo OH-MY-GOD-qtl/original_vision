@@ -52,11 +52,6 @@ add_executable(tracker_test test/tracker_test.cpp)
 target_link_libraries(tracker_test PRIVATE camera detector solver tracker aimer gimbal)
 set_target_properties(tracker_test PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARCH}")
 
-# 板面姿态诊断：完整 PnP 旋转 vs yaw-only 跟踪模型
-add_executable(tracker_test_pitch_roll test/tracker_test_pitch_roll.cpp)
-target_link_libraries(tracker_test_pitch_roll PRIVATE camera detector solver tracker gimbal)
-set_target_properties(tracker_test_pitch_roll PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARCH}")
-
 add_executable(auto_aim_test test/auto_aim_test.cpp)
 target_link_libraries(auto_aim_test PRIVATE camera detector solver tracker aimer gimbal)
 set_target_properties(auto_aim_test PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARCH}")

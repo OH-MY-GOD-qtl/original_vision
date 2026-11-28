@@ -18,8 +18,6 @@ struct Target
     double theta = 0.0;                                 // 第一块板的方位角，rad，正为向右
     double omega = 0.0;                                 // 旋转角速度，rad/s，正为向右转
     int count = 1;                                      // 装甲板数量，沿圆均布
-    // 机体 → 世界系，圆坐在机体的 x-z 平面上；单位阵即圆水平，Tracker 目前恒为单位阵
-    Eigen::Matrix3d body_rotation = Eigen::Matrix3d::Identity();
 
     Eigen::Vector3d armor(double t, int i = 0) const;           // 第 i 块板 t 秒后的位置
     Eigen::Vector3d armor_velocity(double t, int i = 0) const;  // 第 i 块板 t 秒后的速度
@@ -39,19 +37,19 @@ inline Eigen::Vector3d Target::armor(double t, int i) const
 {
     const double a = armor_yaw(t, i);
     const Eigen::Vector3d local = radius * Eigen::Vector3d(std::sin(a), 0.0, std::cos(a));
-    return center + velocity * t + body_rotation * local; // 圆盘随机体一起倾斜
+    return center + velocity * t + local; // 圆盘永远水平
 }
 
 inline Eigen::Vector3d Target::armor_velocity(double t, int i) const
 {
     const double a = armor_yaw(t, i);
     const Eigen::Vector3d local = radius * omega * Eigen::Vector3d(std::cos(a), 0.0, -std::sin(a));
-    return velocity + body_rotation * local;
+    return velocity + local;
 }
 
 inline Eigen::Matrix3d Target::armor_rotation(double t, int i) const
 {
-    return body_rotation * plate_rotation(armor_yaw(t, i));
+    return plate_rotation(armor_yaw(t, i));
 }
 
 } // namespace vision
