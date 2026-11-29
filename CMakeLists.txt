@@ -35,6 +35,10 @@ foreach(module ${MODULES})
   target_link_libraries(${module} PUBLIC ${OpenCV_LIBS} Eigen3::Eigen PRIVATE yaml-cpp)
 endforeach()
 
+# PlotJuggler 推送：测试工具共用，不依赖 OpenCV
+add_library(plotter STATIC src/plotter.cpp)
+target_include_directories(plotter PUBLIC ${CMAKE_SOURCE_DIR}/include)
+
 add_executable(camera_test test/camera_test.cpp)
 target_link_libraries(camera_test PRIVATE camera)
 set_target_properties(camera_test PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARCH}")
@@ -53,12 +57,13 @@ target_link_libraries(tracker_test PRIVATE camera detector solver tracker aimer 
 set_target_properties(tracker_test PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARCH}")
 
 add_executable(auto_aim_test test/auto_aim_test.cpp)
-target_link_libraries(auto_aim_test PRIVATE camera detector solver tracker aimer gimbal)
+target_link_libraries(auto_aim_test PRIVATE camera detector solver tracker aimer gimbal
+                                                   plotter)
 set_target_properties(auto_aim_test PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARCH}")
 
 # 开火门真机工具：miss / aim_ms / shoot 上屏，只读不发指令
 add_executable(aimer_test test/aimer_test.cpp)
-target_link_libraries(aimer_test PRIVATE camera detector solver tracker aimer gimbal)
+target_link_libraries(aimer_test PRIVATE camera detector solver tracker aimer gimbal plotter)
 set_target_properties(aimer_test PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARCH}")
 
 add_subdirectory(calibration)

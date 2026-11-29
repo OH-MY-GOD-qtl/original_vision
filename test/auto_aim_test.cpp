@@ -3,13 +3,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
-#include <cstring>
 #include <string>
-
-#include <arpa/inet.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <unistd.h>
 
 #include <opencv2/opencv.hpp>
 
@@ -18,6 +12,7 @@
 #include "camera.hpp"
 #include "detector.hpp"
 #include "gimbal.hpp"
+#include "plotter.hpp"
 #include "solver.hpp"
 #include "tracker.hpp"
 #include "viz.hpp"
@@ -41,12 +36,7 @@ int main(int, char *argv[])
     vision::Aimer aimer(config_path);
     vision::Gimbal gimbal(config_path);
 
-    // 每条数据报一个 JSON：{"timestamp": 秒, "data": {键: 值}}
-    const int sock = ::socket(AF_INET, SOCK_DGRAM, 0);
-    sockaddr_in address{};
-    address.sin_family = AF_INET;
-    address.sin_port = htons(9870); // 与 PlotJuggler 的 UDP Server 端口一致
-    ::inet_pton(AF_INET, "127.0.0.1", &address.sin_addr);
+    vision::Plotter plotter;
 
     cv::namedWindow("auto_aim_test", cv::WINDOW_NORMAL);
 
@@ -134,9 +124,7 @@ int main(int, char *argv[])
             command.shoot ? 1 : 0, command.is_empty ? 1 : 0, gimbal_yaw, gimbal_pitch,
             gimbal_yaw_vel, gimbal_pitch_vel, cmd_yaw - gimbal_yaw, cmd_pitch - gimbal_pitch,
             gimbal.bullet_speed());
-
-        ::sendto(sock, json, std::strlen(json), 0, reinterpret_cast<sockaddr *>(&address),
-                 sizeof address);
+        plotter.send(json);
 
         for (const auto &armor : armors) // 亮绿：本帧检测且解算成功
         {
@@ -179,6 +167,5 @@ int main(int, char *argv[])
             break;
     }
 
-    ::close(sock);
     return 0;
 }
