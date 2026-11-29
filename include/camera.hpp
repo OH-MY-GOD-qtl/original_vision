@@ -28,13 +28,13 @@ class Camera
     void read(Frame &frame); // 写入 frame.img（复用其内存）与 frame.timestamp
 
   private:
-    bool open();  // 枚举 → 建句柄 → 下发参数 → 开流 → 对时；枚举不到或打开失败返回 false
-    void close(); // 只释放本实例的句柄，不碰 SDK 全局状态
+    bool open();         // 枚举 → 建句柄 → 开流 → 对时，失败返回 false
+    void close();        // 只释放本实例的句柄，不碰 SDK 全局状态
     bool anchor_clock(); // 预热若干帧，用最快的一帧把设备时钟对到主机时钟
 
     void *handle = nullptr;                             // MV_CC 句柄，用 void* 保持头文件不依赖 SDK
-    double exposure_us = 0.0;                            // SDK 单位，重连后要重新下发
-    double gain = 0.0;                                   // 重连后要重新下发
+    double exposure_us = 0.0;                           // SDK 单位，重连后要重新下发
+    double gain = 0.0;                                  // 重连后要重新下发
     std::chrono::microseconds exposure_half{0};         // 设备戳标记曝光开始，加回一半才是曝光中点
     std::chrono::steady_clock::time_point host_epoch{}; // 设备时钟零点对应的主机时刻
 };

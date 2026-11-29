@@ -48,6 +48,7 @@ static_assert(sizeof(FrameFromGimbal) == 28, "接收帧必须是 28 字节");
 static_assert(sizeof(FrameToGimbal) == 29, "发送帧必须是 29 字节");
 
 constexpr char frame_head[] = "DX"; // 帧头，收发双向，只此一份
+constexpr size_t history_len = 32;  // 200Hz 下 160ms，远大于帧年龄
 
 // CRC16：查表右移，反射多项式 0x8408，初值 0xFFFF，无最终异或
 uint16_t crc16(const uint8_t *data, size_t len)
@@ -174,12 +175,11 @@ void Gimbal::read()
         bullet_speed_ = frame.bullet_speed;
 
         history_.push_back({stamp, frame.yaw, frame.pitch});
-        if (history_.size() > 32)
-            history_.pop_front(); // 32 帧 @200Hz = 160ms，远大于帧年龄
+        if (history_.size() > history_len)
+            history_.pop_front();
     }
 }
 
-// 解算要用拍照那一刻的姿态，而不是读到图时最新的那一帧
 Gimbal::Attitude Gimbal::attitude_at(std::chrono::steady_clock::time_point t) const
 {
     if (history_.empty())

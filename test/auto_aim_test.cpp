@@ -51,7 +51,8 @@ int main(int, char *argv[])
         last = frame.timestamp;
 
         gimbal.read();
-        const auto attitude = gimbal.attitude_at(frame.timestamp); // 拍照那一刻的姿态
+        // 解算用拍照那一刻的姿态；aimer 仍取最新姿态，判的是此刻有没有对准
+        const auto attitude = gimbal.attitude_at(frame.timestamp);
         solver.set_attitude(attitude.yaw, attitude.pitch);
 
         auto armors = detector.detect(frame.img);

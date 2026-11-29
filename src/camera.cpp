@@ -119,10 +119,8 @@ void Camera::read(Frame &frame)
     while (MV_CC_GetImageBuffer(handle, &raw, 1000) != MV_OK) // 1s 取不到帧就是掉线了
     {
         close();
-        do
-        {
+        while (!open())
             std::this_thread::sleep_for(std::chrono::milliseconds(100)); // 等 USB 重新枚举
-        } while (!open());
     }
 
     const cv::Mat bayer(raw.stFrameInfo.nHeight, raw.stFrameInfo.nWidth, CV_8U, raw.pBufAddr);
