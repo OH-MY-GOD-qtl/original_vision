@@ -26,7 +26,9 @@ int main(int, char **argv)
         camera.read(frame); // 图像与曝光中点时刻绑在一起
         gimbal.read();      // 取最新的姿态与弹速
 
-        solver.set_attitude(gimbal.yaw(), gimbal.pitch());
+        // 解算要用拍照那一刻的姿态；下面 aimer 仍用最新姿态，判的是此刻有没有对准
+        const auto attitude = gimbal.attitude_at(frame.timestamp);
+        solver.set_attitude(attitude.yaw, attitude.pitch);
 
         auto armors = detector.detect(frame.img);
         for (auto &armor : armors)

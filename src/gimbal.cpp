@@ -1,6 +1,9 @@
 #include "gimbal.hpp"
+#include "angle.hpp"
 
+#include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <stdexcept>
@@ -131,8 +134,17 @@ void Gimbal::read()
 
     uint8_t chunk[256];
     ssize_t n;
+    bool fresh = false;
     while ((n = ::read(fd_, chunk, sizeof chunk)) > 0) // 一直读到 EAGAIN，积压不会跨周期累积
+    {
         rx_.append(reinterpret_cast<char *>(chunk), static_cast<size_t>(n));
+        fresh = true;
+    }
+    if (!fresh)
+        return; // 没有新字节，半帧留着等下一批
+
+    // 一批字节共用一个到达时刻：帧的真实采样时刻无从得知，只能记"什么时候读到"
+    const auto stamp = std::chrono::steady_clock::now();
 
     while (!rx_.empty())
     {
@@ -160,7 +172,33 @@ void Gimbal::read()
         yaw_vel_ = frame.yaw_vel;
         pitch_vel_ = frame.pitch_vel;
         bullet_speed_ = frame.bullet_speed;
+
+        history_.push_back({stamp, frame.yaw, frame.pitch});
+        if (history_.size() > 32)
+            history_.pop_front(); // 32 帧 @200Hz = 160ms，远大于帧年龄
     }
+}
+
+// 解算要用拍照那一刻的姿态，而不是读到图时最新的那一帧
+Gimbal::Attitude Gimbal::attitude_at(std::chrono::steady_clock::time_point t) const
+{
+    if (history_.empty())
+        return {t, yaw_, pitch_}; // 还没收到过帧（离线模式），退回当前值
+    if (t <= history_.front().t)
+        return history_.front(); // 比最早的样本还旧
+    if (t >= history_.back().t)
+        return history_.back(); // 比最新的样本还新
+
+    const auto hi = std::lower_bound(
+        history_.begin(), history_.end(), t,
+        [](const Attitude &a, std::chrono::steady_clock::time_point v) { return a.t < v; });
+    const Attitude &b = *hi;
+    const Attitude &a = *(hi - 1);
+
+    const double span = std::chrono::duration<double>(b.t - a.t).count();
+    const double k = std::chrono::duration<double>(t - a.t).count() / span;
+    const double dyaw = std::remainder(b.yaw - a.yaw, 2.0 * pi); // 走最短弧，防 ±π 折返
+    return {t, a.yaw + k * dyaw, a.pitch + k * (b.pitch - a.pitch)};
 }
 
 uint8_t Gimbal::mode_of(const Command &command)

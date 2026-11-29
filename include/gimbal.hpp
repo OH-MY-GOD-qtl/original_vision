@@ -1,6 +1,8 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
+#include <deque>
 #include <string>
 
 #include "command.hpp"
@@ -24,6 +26,16 @@ class Gimbal
     // 0 不控制，1 控制不开火，2 控制并开火；判定只走这一处
     static uint8_t mode_of(const Command &command);
 
+    // 某一时刻的云台朝向
+    struct Attitude
+    {
+        std::chrono::steady_clock::time_point t;
+        double yaw = 0.0;
+        double pitch = 0.0;
+    };
+
+    Attitude attitude_at(std::chrono::steady_clock::time_point t) const; // 在姿态历史上插值
+
     double bullet_speed() const { return bullet_speed_; }
     double yaw() const { return yaw_; }
     double pitch() const { return pitch_; }
@@ -31,8 +43,9 @@ class Gimbal
     double pitch_vel() const { return pitch_vel_; }
 
   private:
-    int fd_ = -1;    // 串口文件描述符
-    std::string rx_; // 尚未凑满一帧的残留字节
+    int fd_ = -1;                  // 串口文件描述符
+    std::string rx_;               // 尚未凑满一帧的残留字节
+    std::deque<Attitude> history_; // 每收到一帧记一条，尾部最新，供按时刻插值
 
     double yaw_ = 0.0;        // 相机光轴的世界偏航角，rad
     double pitch_ = 0.0;      // 相机光轴的世界俯仰角，rad，正为向上

@@ -61,7 +61,8 @@ int main(int, char *argv[])
         last = frame.timestamp;
 
         gimbal.read();
-        solver.set_attitude(gimbal.yaw(), gimbal.pitch());
+        const auto attitude = gimbal.attitude_at(frame.timestamp); // 拍照那一刻的姿态
+        solver.set_attitude(attitude.yaw, attitude.pitch);
 
         auto armors = detector.detect(frame.img);
         for (auto &armor : armors)
