@@ -57,7 +57,7 @@ fire_min_dist_mm: 1500.0
 fire_max_dist_mm: 7000.0    # min_lightbar_area 对应 6.29m，留一点余量
 
 # ---- 云台 ----
-bullet_speed: 23.0 # 弹速，m/s，回传优先，断线时用这个兜底
+bullet_speed: 23.0 # 弹速，m/s，串口回传优先；本值只在收到第一帧之前生效
 gravity: 9.8 # 重力加速度，m/s²，解算下坠量用
 com_port: "" # 留空则不接串口，姿态固定为 0，纯离线调试
 baud_rate: 115200
