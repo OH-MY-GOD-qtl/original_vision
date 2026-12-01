@@ -1,6 +1,5 @@
 #pragma once
 
-#include <deque>
 #include <string>
 #include <vector>
 
@@ -29,14 +28,6 @@ class Yolo
     void preprocess(const cv::Mat &img); // 等比缩放 + 归一化，直接写 host_in_
     std::vector<Armor> decode();
 
-    // 白板（基地）只有当同一位置近 5 帧出现过敌方颜色才认
-    struct EnemyPlate
-    {
-        int armor_id = 0;
-        cv::Rect2d box;
-    };
-    bool white_confirmed(int armor_id, const cv::Rect2d &box) const;
-
     nvinfer1::IRuntime *runtime_ = nullptr;
     nvinfer1::ICudaEngine *engine_ = nullptr;
     nvinfer1::IExecutionContext *context_ = nullptr;
@@ -62,10 +53,9 @@ class Yolo
     float score_threshold_ = 0.5f;
     int my_color_ = 0; // 1 是我方蓝、0 是我方红，与 enemy_color 反着来
 
-    cv::Mat letterboxed_;                          // 模型输入尺寸的 u8 中间图，复用缓冲
-    cv::Mat resized_;                              // 需要 padding 时的缩放结果
-    std::vector<cv::Mat> planes_{3};               // split 的三通道
-    std::deque<std::vector<EnemyPlate>> history_;  // 最近 5 帧的敌方颜色结果
+    cv::Mat letterboxed_;         // 模型输入尺寸的 u8 中间图，复用缓冲
+    cv::Mat resized_;             // 需要 padding 时的缩放结果
+    std::vector<cv::Mat> planes_{3}; // split 的三通道
 };
 
 } // namespace vision

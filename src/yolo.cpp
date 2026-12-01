@@ -24,14 +24,6 @@ class Logger : public nvinfer1::ILogger
     }
 };
 
-// 两个框的交并比，白板判定用
-double iou(const cv::Rect2d &a, const cv::Rect2d &b)
-{
-    const cv::Rect2d overlap = a & b;
-    const double area = overlap.area();
-    return area > 0.0 ? area / (a.area() + b.area() - area) : 0.0;
-}
-
 } // namespace
 
 namespace vision
@@ -86,8 +78,6 @@ Yolo::Yolo(const std::string &config_path)
     context_->setTensorAddress(output_name_.c_str(), device_out_);
 
     letterboxed_ = cv::Mat(input_h_, input_w_, CV_8UC3);
-    for (int i = 0; i < 5; ++i)
-        history_.emplace_back(); // 前 5 帧没有历史，白板一律不认
 }
 
 Yolo::~Yolo()
@@ -155,8 +145,6 @@ std::vector<Armor> Yolo::decode()
     std::vector<cv::Rect> boxes;
     std::vector<float> scores;
     std::vector<cv::Point2f> points; // 每个候选 4 个点
-    std::vector<int> classes;
-    std::vector<int> colors;
     std::vector<cv::Point2f> quad(4);
 
     for (int i = 0; i < output_cols_; ++i)
@@ -190,15 +178,12 @@ std::vector<Armor> Yolo::decode()
         boxes.emplace_back(cv::boundingRect(cv::Mat(1, 4, CV_32FC2, quad.data())));
         points.insert(points.end(), quad.begin(), quad.end());
         scores.emplace_back(score);
-        classes.emplace_back(class_id);
-        colors.emplace_back(color_id);
     }
 
     std::vector<int> kept;
     cv::dnn::NMSBoxes(boxes, scores, score_threshold_, 0.2f, kept);
 
     std::vector<Armor> armors;
-    std::vector<EnemyPlate> enemy_plates;
     for (const int index : kept)
     {
         cv::Point2f *corner = &points[size_t(index) * 4];
@@ -210,30 +195,12 @@ std::vector<Armor> Yolo::decode()
         if (outside) // 角点落在原图外，说明这个候选本身有问题
             continue;
 
-        const cv::Rect2d box = cv::Rect2d(boxes[index]);
-        if (colors[index] == 2 && !white_confirmed(classes[index], box))
-            continue;
-
-        if (colors[index] != 2)
-            enemy_plates.push_back({classes[index], box});
-
         Armor armor;
         armor.corners = {corner[0], corner[3], corner[2], corner[1]}; // 模型给左上、左下、右下、右上
         armors.push_back(armor);
     }
 
-    history_.pop_front();
-    history_.push_back(enemy_plates);
     return armors;
-}
-
-bool Yolo::white_confirmed(int armor_id, const cv::Rect2d &box) const
-{
-    for (const std::vector<EnemyPlate> &frame : history_)
-        for (const EnemyPlate &seen : frame)
-            if (seen.armor_id == armor_id && iou(seen.box, box) > 0.3)
-                return true;
-    return false;
 }
 
 } // namespace vision
