@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.22)
 project(hik_view LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -7,6 +7,11 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 find_package(OpenCV REQUIRED)
 find_package(Eigen3 REQUIRED)
 find_package(yaml-cpp REQUIRED)
+
+# 网络部署库：只要 TensorRT 后端，OpenVINO 分支不构建
+set(CUDAToolkit_ROOT /usr/local/cuda CACHE PATH "") # WSL 的 PATH 是 Windows 版 nvcc，不钉住找不到 libcudart
+set(NNDEPLOYMENT_ENABLE_TENSORRT ON CACHE BOOL "" FORCE)
+add_subdirectory(third_party/NNdeployment)
 
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64")
   set(SDK_ARCH amd64)
@@ -34,6 +39,9 @@ foreach(module ${MODULES})
   target_include_directories(${module} PUBLIC ${CMAKE_SOURCE_DIR}/include ${OpenCV_INCLUDE_DIRS})
   target_link_libraries(${module} PUBLIC ${OpenCV_LIBS} Eigen3::Eigen PRIVATE yaml-cpp)
 endforeach()
+
+# 只有检测用得到部署库
+target_link_libraries(detector PRIVATE NNdeployment_lib)
 
 # PlotJuggler 推送：测试工具共用，不依赖 OpenCV
 add_library(plotter STATIC src/plotter.cpp)

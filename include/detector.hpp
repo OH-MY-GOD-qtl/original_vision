@@ -1,11 +1,14 @@
 #pragma once
 
+#include <memory>
 #include <string>
 #include <vector>
 
 #include <opencv2/core.hpp>
 
 #include "armor.hpp"
+
+class ArmorModel; // 部署库的接口类，只前向声明，头文件不传播第三方依赖
 
 namespace vision
 {
@@ -31,11 +34,12 @@ class Detector
 {
   public:
     explicit Detector(const std::string &config_path);
+    ~Detector();
 
     const DetectorParams &params() const { return params_; } // 调参工具拿来起步
     void set_params(const DetectorParams &params);            // 调参工具热更新用
 
-    std::vector<Armor> detect(const cv::Mat &img) const;
+    std::vector<Armor> detect(const cv::Mat &img); // 非 const：推理会写内部缓冲
 
     // 拆开的三步，调参工具要单独看中间结果；返回的是副本，可以跨帧留着
     cv::Mat lightbar_mask(const cv::Mat &img) const;                         // 颜色 + 亮度 → 二值图
@@ -60,6 +64,9 @@ class Detector
     mutable cv::Mat bright_mask_; // 灰度过阈值
     mutable cv::Mat mask_;        // 色差与亮度取与，得到灯条像素
     mutable cv::Mat closed_;      // 闭运算结果
+
+    std::unique_ptr<ArmorModel> model_; // 非空表示走网络，传统那套不用
+    int my_color_ = 0;                  // 部署库 1 是我方蓝、0 是我方红，与 is_red 相反
 };
 
 } // namespace vision

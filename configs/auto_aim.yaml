@@ -7,6 +7,15 @@ gain: 16.0
 # ---- 检测 ----
 opencv_threads: 8           # OpenCV 全局线程数，本机扫出 8 最优（32→8 省 0.57ms/帧），换机要重扫
 enemy_color: "blue"         # red 或 blue
+detector: "model"           # model 走网络，classic 走下面那套灯条法
+# 引擎与 GPU / CUDA / TRT 版本绑定，换机重生成：
+# trtexec --onnx=assets/yolo/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx \
+#   --saveEngine=assets/yolo/Infantry-v8n-fp16-20260726.engine
+model_path: "assets/yolo/Infantry-v8n-fp16-20260726.engine"
+model_deploy: "tensorrt"    # tensorrt 或 openvino
+model_device: "GPU"         # 只有 openvino 看这项
+score_threshold: 0.5        # 置信度下限
+# 下面这套传统灯条参数只在 detector: classic 时生效
 color_threshold: 120        # 敌方通道减去对方通道的阈值
 brightness_threshold: 80    # 灰度阈值
 morph_size: 1               # 闭运算核边长，像素，1 表示不处理

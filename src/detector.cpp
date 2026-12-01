@@ -7,6 +7,8 @@
 #include <opencv2/imgproc.hpp>
 #include <yaml-cpp/yaml.h>
 
+#include "network_deployment_interface.hpp"
+
 namespace
 {
 
@@ -48,6 +50,21 @@ vision::Armor make_armor(
     return armor;
 }
 
+// 网络给左上、左下、右下、右上，Armor 要左上、右上、右下、左下
+std::vector<vision::Armor> make_armors(const std::vector<NetArmorResult> &results)
+{
+    std::vector<vision::Armor> armors;
+    armors.reserve(results.size());
+    for (const NetArmorResult &result : results)
+    {
+        vision::Armor armor;
+        armor.corners = {cv::Point2f(result.points[0]), cv::Point2f(result.points[3]),
+                         cv::Point2f(result.points[2]), cv::Point2f(result.points[1])};
+        armors.push_back(armor);
+    }
+    return armors;
+}
+
 // 从总配置读出一套检测参数
 vision::DetectorParams load_detector_params(const YAML::Node &yaml)
 {
@@ -76,7 +93,16 @@ Detector::Detector(const std::string &config_path)
     const YAML::Node yaml = YAML::LoadFile(config_path);  // 缺少配置项或类型错误会抛异常
     cv::setNumThreads(yaml["opencv_threads"].as<int>()); // 全局设置，OpenCV 多线程只有检测在吃
     set_params(load_detector_params(yaml));
+
+    my_color_ = params_.is_red ? 1 : 0; // 敌方红则我方蓝
+    if (yaml["detector"].as<std::string>() == "model")
+        model_ = std::make_unique<ArmorModel>(yaml["model_path"].as<std::string>(), "sync",
+                                              yaml["model_deploy"].as<std::string>(),
+                                              yaml["model_device"].as<std::string>(),
+                                              yaml["score_threshold"].as<float>());
 }
+
+Detector::~Detector() = default;
 
 void Detector::set_params(const DetectorParams &params)
 {
@@ -85,8 +111,10 @@ void Detector::set_params(const DetectorParams &params)
 }
 
 // 生产路径：全程只写内部缓冲，一次复制都不做
-std::vector<Armor> Detector::detect(const cv::Mat &img) const
+std::vector<Armor> Detector::detect(const cv::Mat &img)
 {
+    if (model_)
+        return make_armors(model_->netProcess(img, my_color_));
     return pair(find_lightbars(close_into(mask_into(img))));
 }
 
