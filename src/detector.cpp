@@ -48,11 +48,9 @@ vision::Armor make_armor(
     return armor;
 }
 
-// 从配置读出一套检测参数
-vision::DetectorParams load_detector_params(const std::string &config_path)
+// 从总配置读出一套检测参数
+vision::DetectorParams load_detector_params(const YAML::Node &yaml)
 {
-    const YAML::Node yaml = YAML::LoadFile(config_path); // 缺少配置项或类型错误会抛异常
-
     vision::DetectorParams params;
     params.is_red = yaml["enemy_color"].as<std::string>() == "red";
     params.color_threshold = yaml["color_threshold"].as<double>();
@@ -75,7 +73,9 @@ namespace vision
 
 Detector::Detector(const std::string &config_path)
 {
-    set_params(load_detector_params(config_path));
+    const YAML::Node yaml = YAML::LoadFile(config_path);  // 缺少配置项或类型错误会抛异常
+    cv::setNumThreads(yaml["opencv_threads"].as<int>()); // 全局设置，OpenCV 多线程只有检测在吃
+    set_params(load_detector_params(yaml));
 }
 
 void Detector::set_params(const DetectorParams &params)
