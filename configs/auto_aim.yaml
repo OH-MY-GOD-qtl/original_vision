@@ -12,8 +12,6 @@ detector: "model"           # model 走网络，classic 走下面那套灯条法
 # trtexec --onnx=assets/yolo/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx \
 #   --saveEngine=assets/yolo/Infantry-v8n-fp16-20260726.engine
 model_path: "assets/yolo/Infantry-v8n-fp16-20260726.engine"
-model_deploy: "tensorrt"    # tensorrt 或 openvino
-model_device: "GPU"         # 只有 openvino 看这项
 score_threshold: 0.5        # 置信度下限
 # 下面这套传统灯条参数只在 detector: classic 时生效
 color_threshold: 120        # 敌方通道减去对方通道的阈值

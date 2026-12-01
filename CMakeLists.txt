@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.22)
+cmake_minimum_required(VERSION 3.16)
 project(hik_view LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -8,10 +8,10 @@ find_package(OpenCV REQUIRED)
 find_package(Eigen3 REQUIRED)
 find_package(yaml-cpp REQUIRED)
 
-# 网络部署库：只要 TensorRT 后端，OpenVINO 分支不构建
-set(CUDAToolkit_ROOT /usr/local/cuda CACHE PATH "") # WSL 的 PATH 是 Windows 版 nvcc，不钉住找不到 libcudart
-set(NNDEPLOYMENT_ENABLE_TENSORRT ON CACHE BOOL "" FORCE)
-add_subdirectory(third_party/NNdeployment)
+# TensorRT 与 CUDA 直接按库名找，不走 find_package(CUDAToolkit)：WSL 上那套探测要 10~25s
+set(CUDA_DIR /usr/local/cuda)
+find_library(NVINFER_LIBRARY nvinfer)
+find_library(CUDART_LIBRARY cudart HINTS ${CUDA_DIR}/lib64)
 
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64")
   set(SDK_ARCH amd64)
@@ -42,8 +42,10 @@ endforeach()
 
 # 网络检测：YOLO 一条路，只有 detector 用得到
 add_library(yolo STATIC src/yolo.cpp)
-target_include_directories(yolo PUBLIC ${CMAKE_SOURCE_DIR}/include ${OpenCV_INCLUDE_DIRS})
-target_link_libraries(yolo PUBLIC ${OpenCV_LIBS} Eigen3::Eigen NNdeployment_lib) # 接口类型在 yolo.hpp 里
+target_include_directories(yolo PUBLIC
+  ${CMAKE_SOURCE_DIR}/include ${OpenCV_INCLUDE_DIRS} ${CUDA_DIR}/include)
+target_link_libraries(yolo PUBLIC ${OpenCV_LIBS} Eigen3::Eigen
+  PRIVATE ${NVINFER_LIBRARY} ${CUDART_LIBRARY})
 target_link_libraries(detector PRIVATE yolo)
 
 # PlotJuggler 推送：测试工具共用，不依赖 OpenCV
