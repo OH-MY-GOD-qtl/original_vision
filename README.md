@@ -30,9 +30,9 @@ Camera ──Frame{img, t}──► Detector ──Armor──► Solver ──�
 
 ## 依赖
 
-- C++17、CMake ≥ 3.22（部署库 `third_party/NNdeployment` 要 3.22，它自己按 C++20 编）
+- C++17、CMake ≥ 3.16
 - OpenCV 4.x、Eigen3、yaml-cpp
-- CUDA 13.x + TensorRT 11.x（模型检测用，整套工程会一起编）
+- CUDA 13.x + TensorRT 11.x（模型检测用，要 `libnvinfer` 与 `libcudart`）
 - 海康 MVS SDK（已放在 `third_party/`，无需额外安装）
 - 相机：MV-CS016-10UC（USB3，1440×1080，BayerRG8）
 
@@ -43,7 +43,7 @@ cmake -S . -B build
 cmake --build build -j
 ```
 
-部署库只编 TensorRT 后端，`CUDAToolkit_ROOT` 在 `CMakeLists.txt` 里钉到 `/usr/local/cuda`：WSL 的 `PATH` 上是 Windows 版 `nvcc`，不钉住 `find_package(CUDAToolkit)` 会报 `missing: CUDA_CUDART`。
+`CMakeLists.txt` 里直接 `find_library(nvinfer / cudart)`、CUDA 头文件按 `/usr/local/cuda` 取，不走 `find_package(CUDAToolkit)`：WSL 的 `PATH` 上有 Windows 版 `nvcc`，那套探测要白跑 10~25 秒。
 
 TensorRT 引擎与 GPU 架构、CUDA、TensorRT 版本绑定，所以只入库 ONNX，引擎在目标机上生成（已加进 `.gitignore`）：
 
@@ -82,7 +82,7 @@ configs/       配置，各模块读自己那一段
 include/       头文件
 src/           实现，与 include 同名
 test/          真机测试
-third_party/   海康 MVS SDK、NNdeployment 部署库源码
+third_party/   海康 MVS SDK
 ```
 
 ## 设计要点与工程决策
@@ -145,9 +145,11 @@ third_party/   海康 MVS SDK、NNdeployment 部署库源码
 - `configs/auto_aim.yaml` 的 `detector` 决定走哪条：`model` 进 `Yolo`，`classic` 进下面的色差法。两条都只输出 `std::vector<Armor>`，`Solver` 及其之后不用改一行
 - 网络一次推理同时给出四角点、9 类兵种和 4 种颜色，省掉「目标检测 + 数字分类」两段；白色装甲板、前哨站只有网络能给
 - 网络给的点序是左上、左下、右下、右上，填 `Armor::corners` 要换成 `{0, 3, 2, 1}`。这个换错不报错、只会让 PnP 稳定解错，用 `solver_test` 的洋红线确认一次即可
-- 己方颜色过滤在部署库里做，`my_color` 与 yaml 的 `enemy_color` 反着来：库里 1 是我方蓝、0 是我方红
-- 1440×1080 实测：GPU 纯算 0.49ms，`detect()` 端到端 4.1~6.0ms，大头是每帧的预处理与两次显存拷贝（部署库没有双缓冲）；同一帧与传统法比，角点差 5px 内
-- 置信度低于 `score_threshold` 的候选由部署库丢掉；部署库只认张量名 `images` / `output0`、并按 fp32 分配缓冲，换模型先确认这两点
+- 预处理只跑一趟：等比缩放到 480×640（1440×1080 正好整除，不需要填充），拆通道后直接写进**页锁定**的 NCHW float 缓冲，BGR→RGB 与 `/255` 在 `convertTo` 里一起做，拷完即复用、不额外分配
+- 后处理按 `21×6300` 的通道优先布局解：类别在 4~12 取最大、颜色在 0~3 取最大，紫色与己方颜色直接丢，角点用 `pad/scale` 还原到原图，再走 IoU 0.2 的 NMS
+- 白板（基地）只有当同一位置近 5 帧出现过敌方颜色、且类别相同、IoU > 0.3 才认，这条是上游的行为，原样保留
+- 1440×1080 实测：GPU 纯算 0.49ms，`detect()` 端到端 3.3ms；同一帧与传统法比角点差 5px 内，与上游部署库逐帧对照（2800 帧、1047 个目标）角点偏差 0.0000px
+- 引擎与 GPU 架构、CUDA、TensorRT 版本绑定，换机器或升级都用 `trtexec` 重新生成，命令见上一节
 
 以下为 `classic` 的流程：
 
@@ -390,7 +392,7 @@ $C_d$**。好处是 `drag_fit` 与 `Aimer` 用同一个式子，3~7 m 上自洽�
 `configs/auto_aim.yaml` 是**唯一一份相机参数**，也是总配置，各模块的参数都在里面；
 `configs/calibration.yaml` 只放棋盘格几何，相机参数从总配置读。
 
-检测段顶上五个键选后端：`detector`（`model` / `classic`）、`model_path`（引擎文件）、`model_deploy`（`tensorrt` / `openvino`）、`model_device`（只有 openvino 看）、`score_threshold`。`detector: classic` 时，下面那套灯条参数才生效。
+检测段的 `detector`（`model` / `classic`）选前后端，`model_path` 指引擎文件、`score_threshold` 是置信度下限；`detector: classic` 时，下面那套灯条参数才生效。
 
 ## 待办
 
