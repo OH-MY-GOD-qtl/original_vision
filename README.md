@@ -9,7 +9,8 @@
 | 模块 | 状态 | 职责 |
 |---|---|---|
 | `Camera` | ✅ 已实现 | 海康相机取流，输出图像 + 曝光中点时刻 |
-| `Detector` | ✅ 已实现 | 图像 → 装甲板像素角点（传统色差法，参数待真机标定） |
+| `Detector` | ✅ 已实现 | 图像 → 装甲板像素角点；`model` 走网络、`classic` 走传统色差法 |
+| `Yolo` | ✅ 已实现 | 装甲板四关键点网络（TensorRT），一次推理同时给出角点、兵种与颜色 |
 | `Solver` | ✅ 已实现 | 像素角点 → 世界系坐标（IPPE PnP + 手眼变换） |
 | `Tracker` | ✅ 已实现 | 多帧装甲板 → 唯一目标（8 维旋转卡尔曼：圆心 + 转角） |
 | `Aimer` | ✅ 已实现 | 预瞄点外推 + 重力补偿 + 端到端延迟补偿；开火门：光轴偏差折算成弹着点横向距离，连续达标才置 `shoot` |
@@ -23,12 +24,15 @@ Camera ──Frame{img, t}──► Detector ──Armor──► Solver ──�
 
 `t` 是**曝光中点**，从相机一路传到跟踪，全链路不使用 `now()`。
 
+`Detector` 按 `detector` 配置把这一帧转发给 `Yolo` 或走传统色差法，出口都是 `std::vector<Armor>`。
+
 云台姿态（相机光轴的世界 yaw/pitch）由 `Gimbal` 从串口回传，不再单独建 `Imu` 模块。
 
 ## 依赖
 
-- C++17、CMake ≥ 3.16
+- C++17、CMake ≥ 3.22（部署库 `third_party/NNdeployment` 要 3.22，它自己按 C++20 编）
 - OpenCV 4.x、Eigen3、yaml-cpp
+- CUDA 13.x + TensorRT 11.x（模型检测用，整套工程会一起编）
 - 海康 MVS SDK（已放在 `third_party/`，无需额外安装）
 - 相机：MV-CS016-10UC（USB3，1440×1080，BayerRG8）
 
@@ -38,6 +42,17 @@ Camera ──Frame{img, t}──► Detector ──Armor──► Solver ──�
 cmake -S . -B build
 cmake --build build -j
 ```
+
+部署库只编 TensorRT 后端，`CUDAToolkit_ROOT` 在 `CMakeLists.txt` 里钉到 `/usr/local/cuda`：WSL 的 `PATH` 上是 Windows 版 `nvcc`，不钉住 `find_package(CUDAToolkit)` 会报 `missing: CUDA_CUDART`。
+
+TensorRT 引擎与 GPU 架构、CUDA、TensorRT 版本绑定，所以只入库 ONNX，引擎在目标机上生成（已加进 `.gitignore`）：
+
+```bash
+trtexec --onnx=assets/yolo/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx \
+  --saveEngine=assets/yolo/Infantry-v8n-fp16-20260726.engine
+```
+
+TensorRT 11 已经没有 `--fp16` 选项（强类型网络是默认），ONNX 自带 FP16 权重；引擎的张量仍是 `images` 1×3×480×640 / `output0` 1×21×6300、类型 fp32。
 
 ## 运行
 
@@ -50,7 +65,7 @@ cmake --build build -j
 ./build/aimer_test configs/auto_aim.yaml                  # 开火门真机：miss / aim_ms / shoot 上屏，推 PlotJuggler，不发指令
 ./build/apps/auto_aim configs/auto_aim.yaml               # 总链路，下发 mode 0 / 1 / 2
 ./build/calibration/timestamp_check configs/auto_aim.yaml # 时间戳链路自检
-./build/calibration/detector_tuning configs/auto_aim.yaml # 检测参数标定，ESC 退出
+./build/calibration/detector_tuning configs/auto_aim.yaml # 传统检测参数标定（classic），ESC 退出
 ./build/calibration/thread_scan configs/auto_aim.yaml     # OpenCV 线程数扫描，填回 opencv_threads
 ./build/calibration/drag_fit configs/auto_aim.yaml 5,18   # 静止靶纵向偏差反解空气阻力系数 k
 ./build/calibration/capture configs/auto_aim.yaml configs/calibration.yaml assets/calib # 采集标定图
@@ -61,12 +76,13 @@ cmake --build build -j
 
 ```
 apps/          总链路
+assets/        ONNX 模型（引擎按机器生成，不入库）
 calibration/   标定工具，一个文件一个标定
 configs/       配置，各模块读自己那一段
 include/       头文件
 src/           实现，与 include 同名
 test/          真机测试
-third_party/   海康 MVS SDK
+third_party/   海康 MVS SDK、NNdeployment 部署库源码
 ```
 
 ## 设计要点与工程决策
@@ -124,7 +140,16 @@ third_party/   海康 MVS SDK
 - `Armor::yaw` 是板面法线的世界系偏航角，指向相机那一侧，也就是装甲板在圆上的方位
 - 目标在图像中心偏右对应 yaw 正，偏下对应 pitch 负
 
-### 检测：色差 + 闭运算，算法只跑一份
+### 检测：网络与色差法二选一，下游不感知
+
+- `configs/auto_aim.yaml` 的 `detector` 决定走哪条：`model` 进 `Yolo`，`classic` 进下面的色差法。两条都只输出 `std::vector<Armor>`，`Solver` 及其之后不用改一行
+- 网络一次推理同时给出四角点、9 类兵种和 4 种颜色，省掉「目标检测 + 数字分类」两段；白色装甲板、前哨站只有网络能给
+- 网络给的点序是左上、左下、右下、右上，填 `Armor::corners` 要换成 `{0, 3, 2, 1}`。这个换错不报错、只会让 PnP 稳定解错，用 `solver_test` 的洋红线确认一次即可
+- 己方颜色过滤在部署库里做，`my_color` 与 yaml 的 `enemy_color` 反着来：库里 1 是我方蓝、0 是我方红
+- 1440×1080 实测：GPU 纯算 0.49ms，`detect()` 端到端 4.1~6.0ms，大头是每帧的预处理与两次显存拷贝（部署库没有双缓冲）；同一帧与传统法比，角点差 5px 内
+- 置信度低于 `score_threshold` 的候选由部署库丢掉；部署库只认张量名 `images` / `output0`、并按 fp32 分配缓冲，换模型先确认这两点
+
+以下为 `classic` 的流程：
 
 - 敌方通道减对方通道过 `color_threshold`，再过灰度 `brightness_threshold`，两图取与得到灯条像素
 - 按 `morph_size` 做一次闭运算，把点阵屏灯条的断点连成一片；闭运算不撑大外框，膨胀会把灯条两端各撑开半核，越远误差占比越大
@@ -260,6 +285,8 @@ target.armor(t, i)
 
 工具调用的就是 `Detector` 本体，判定逻辑见「检测」，两边不会跑偏。
 
+只在 `detector: classic` 下有意义：走网络时没有可调的几何参数，唯一的旋钮是 `score_threshold`。
+
 ## 相机内参标定
 
 采集和计算分成两个工具：采集要举着板子摆姿势，计算会反复跑。
@@ -363,6 +390,8 @@ $C_d$**。好处是 `drag_fit` 与 `Aimer` 用同一个式子，3~7 m 上自洽�
 `configs/auto_aim.yaml` 是**唯一一份相机参数**，也是总配置，各模块的参数都在里面；
 `configs/calibration.yaml` 只放棋盘格几何，相机参数从总配置读。
 
+检测段顶上五个键选后端：`detector`（`model` / `classic`）、`model_path`（引擎文件）、`model_deploy`（`tensorrt` / `openvino`）、`model_device`（只有 openvino 看）、`score_threshold`。`detector: classic` 时，下面那套灯条参数才生效。
+
 ## 待办
 
 按顺序补齐：`latency_ms` 的 12.0 是估值，要打运动靶标定一次；`fire_miss_mm` / `fire_delay_ms` 也一样，先看真机 `err/*` 分布再收。
@@ -370,4 +399,6 @@ $C_d$**。好处是 `drag_fit` 与 `Aimer` 用同一个式子，3~7 m 上自洽�
 速度前馈（`yaw_vel` / `pitch_vel`）已接，标定后再看是否需要二阶导。
 
 空气阻力：`air_drag_k` 已接进 `Aimer::solve`（默认 0），用 `drag_fit` 打靶反解后填进去即可。
+
+`Yolo` 现在只回填 `Armor::corners`：网络的兵种类别和置信度还没有消费者，`Armor::unit` / `Armor::alive` 仍是默认值，要用再加。
 
