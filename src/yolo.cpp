@@ -24,6 +24,25 @@ class Logger : public nvinfer1::ILogger
     }
 };
 
+// 四点必须构成凸四边形：面积不为零，且四个内角叉积与绕向同号；自交或共线会让 PnP 解出无意义位姿
+bool is_convex_quad(const cv::Point2f *quad)
+{
+    float area2 = 0.0f; // 鞋带公式的两倍面积，符号就是绕向
+    for (int p = 0; p < 4; ++p)
+        area2 += quad[p].x * quad[(p + 1) % 4].y - quad[(p + 1) % 4].x * quad[p].y;
+    if (std::abs(area2) < 2.0f) // 面积 ≥ 1 px²，四点共线或重合直接丢
+        return false;
+
+    for (int p = 0; p < 4; ++p)
+    {
+        const cv::Point2f a = quad[(p + 1) % 4] - quad[p];
+        const cv::Point2f b = quad[(p + 2) % 4] - quad[(p + 1) % 4];
+        if ((a.x * b.y - a.y * b.x) * area2 <= 0.0f) // 叉积与绕向反号 = 凹或自交
+            return false;
+    }
+    return true;
+}
+
 } // namespace
 
 namespace vision
@@ -66,6 +85,8 @@ Yolo::Yolo(const std::string &config_path)
             output_cols_ = dims.d[2];
         }
     }
+    if (output_rows_ != 21) // decode 按 4 颜色 + 9 类别 + 8 角点解，布局变了要同步改
+        throw std::runtime_error("引擎输出特征数不是 21，decode 解不了");
 
     const size_t in_bytes = size_t(input_w_) * input_h_ * 3 * sizeof(float);
     const size_t out_bytes = size_t(output_rows_) * output_cols_ * sizeof(float);
@@ -144,9 +165,11 @@ std::vector<Armor> Yolo::decode()
 {
     std::vector<cv::Rect> boxes;
     std::vector<float> scores;
+    std::vector<int> units; // 与 boxes/scores 平行的模型类别序号
     std::vector<cv::Point2f> points; // 每个候选 4 个点
     std::vector<cv::Point2f> quad(4);
 
+    // 输出布局：每列一个候选，21 个特征 = 0~3 颜色 + 4~12 类别 + 13~20 四角点的 x/y
     for (int i = 0; i < output_cols_; ++i)
     {
         const float *column = host_out_ + i; // 输出是 通道 × 候选，同一候选跨 6300 步
@@ -178,6 +201,7 @@ std::vector<Armor> Yolo::decode()
         boxes.emplace_back(cv::boundingRect(cv::Mat(1, 4, CV_32FC2, quad.data())));
         points.insert(points.end(), quad.begin(), quad.end());
         scores.emplace_back(score);
+        units.emplace_back(class_id);
     }
 
     std::vector<int> kept;
@@ -197,6 +221,10 @@ std::vector<Armor> Yolo::decode()
 
         Armor armor;
         armor.corners = {corner[0], corner[3], corner[2], corner[1]}; // 模型给左上、左下、右下、右上
+        if (!is_convex_quad(armor.corners.data())) // 退化的四边形交给 PnP 只会解出垃圾位姿
+            continue;
+
+        armor.unit = units[size_t(index)]; // 模型类别序号，0 起，语义见训练定义
         armors.push_back(armor);
     }
 
