@@ -56,21 +56,42 @@ TensorRT 11 已经没有 `--fp16` 选项（强类型网络是默认），ONNX �
 
 ## 运行
 
+实车只跑这一个，会下发指令：
+
 ```bash
-./build/camera_test configs/auto_aim.yaml                 # 相机取流并显示，按 q 退出
-./build/detector_test configs/auto_aim.yaml               # 检测结果叠加到画面并打印 detect 耗时，按 q 退出
-./build/solver_test configs/auto_aim.yaml                 # 解算结果：距离 / 坐标 / 角度 / 重投影误差 + 噪声统计，按 q 退出
-./build/tracker_test configs/auto_aim.yaml                # 跟踪可视化：绿框检测 / 深绿框滤波 / 红框红点击打位置，按 q 退出
-./build/auto_aim_test configs/auto_aim.yaml               # 全链路：画面 + 推 PlotJuggler，红框红点击打位置，不发指令
-./build/aimer_test configs/auto_aim.yaml                  # 开火门真机：miss / aim_ms / shoot 上屏，推 PlotJuggler，不发指令
-./build/apps/auto_aim configs/auto_aim.yaml               # 总链路，下发 mode 0 / 1 / 2
+./build/apps/auto_aim configs/auto_aim.yaml # 总链路，下发 mode 0 / 1 / 2
+```
+
+`mode` 三个状态的语义见「下位机通信」。
+
+## 测试工具
+
+每个工具把流水线切在第 N 个模块，只读不发指令，按 q 退出：
+
+```bash
+./build/camera_test configs/auto_aim.yaml   # 相机取流并显示
+./build/detector_test configs/auto_aim.yaml # 检测框叠加到画面，打印 detect 耗时
+./build/solver_test configs/auto_aim.yaml   # 距离 / 坐标 / 角度 / 重投影误差 + 噪声统计
+./build/tracker_test configs/auto_aim.yaml  # 绿框检测 / 深绿框滤波 / 红框击打位置
+./build/auto_aim_test configs/auto_aim.yaml # 全链路画面，推 PlotJuggler
+./build/aimer_test configs/auto_aim.yaml    # 开火门：miss / aim_ms / shoot 上屏，推 PlotJuggler
 ./build/calibration/timestamp_check configs/auto_aim.yaml # 时间戳链路自检
-./build/calibration/detector_tuning configs/auto_aim.yaml # 传统检测参数标定（classic），ESC 退出
+```
+
+相机是独占的，同时开两个会崩在 `cvtColor` 的 `!_src.empty()`。
+
+## 标定工具
+
+```bash
+./build/calibration/detector_tuning configs/auto_aim.yaml # 传统检测参数（classic），ESC 退出
 ./build/calibration/thread_scan configs/auto_aim.yaml     # OpenCV 线程数扫描，填回 opencv_threads
 ./build/calibration/drag_fit configs/auto_aim.yaml 5,18   # 静止靶纵向偏差反解空气阻力系数 k
 ./build/calibration/capture configs/auto_aim.yaml configs/calibration.yaml assets/calib # 采集标定图
 ./build/calibration/camera_calib configs/calibration.yaml assets/calib # 算内参，打印可粘贴的 yaml
 ```
+
+前三项的操作细节见「检测参数标定」「相机内参标定」「弹道阻力标定」；`thread_scan`
+扫完把最优值填回 `opencv_threads` 即可，没有额外步骤。
 
 ## 目录
 
@@ -115,9 +136,9 @@ third_party/   海康 MVS SDK
 **实现简单**：读一遍就懂。
 
 - 一个函数一条直线：早返回代替嵌套 `if`
-- 理想环境不加防御：不查返回码、不 `try`/`catch`、不 clamp、不缓存兜底
+- 理想环境不加防御：不查返回码、不 `try`/`catch`、不 clamp、不缓存兜底（相机取帧超时除外，见「相机模块」）
 - 注释一行一条贴代码，不留多行注释块，也不写「1. 2. 3.」的分节注释
-- 体量有硬上限：单文件 ≤ 250 行、单函数 ≤ 80 行（现最大 231 / 65）；顶到上限先怀疑塞了两件事
+- 体量有硬上限：单文件 ≤ 250 行、单函数 ≤ 80 行（现最大 234 / 69）；顶到上限先怀疑塞了两件事
 
 **写之前三问**：只改 yaml 能解决吗？能塞进已有模块吗？删掉这段，命中会变差吗？——三个都答「不能 / 不会」，就别写。
 
@@ -257,7 +278,7 @@ target.armor(t, i)
 
 ### 代码风格与当前边界
 
-- 最直白的直线代码，不为抽象而抽象；理想环境不加防御：SDK 返回码、空指针、单相机 `Finalize` 一律不兜底
+- 最直白的直线代码，不为抽象而抽象；理想环境不加防御：SDK 返回码、空指针一律不兜底。唯一的例外是相机取帧超时 —— 1s 拿不到帧说明设备掉了，直接重连
 - 单位在边界处转换：配置尽量用工程单位（ms、mm、度、m/s），模块内部统一用秒、米、弧度
 - 注释一行一条贴代码，不留多行注释块；超过 100 列的行要收掉
 - 已闭环：取流 → 检测 → 解算 → 跟踪 → 弹道 → 开火门 → 串口收发
@@ -278,7 +299,9 @@ target.armor(t, i)
 ## 相机模块
 
 - **像素格式**：显式固定 `BayerRG8`，转码用 `COLOR_BayerRG2RGB`（本机相位与 OpenCV 命名相反，用 `BayerRG2BGR` 会红蓝互换）
-- **不做防御**：相机断连、取帧失败的返回码一律不检查（理想环境前提）
+- **断线重连**：`read()` 里 1s 取不到帧就当掉线，`close()` 后每 100ms 重试 `open()`，直到重新枚举到设备；`open()` 会重新下发曝光与增益，并重跑 100 帧预热对时，所以重连后时间戳仍然有效
+- **只释放自己**：`close()` 只销毁本实例的句柄，不调 `MV_CC_Finalize()` —— 那是 SDK 全局反初始化，会把同进程其它实例一起拆掉
+- 代价：一次偶发的 1s 卡顿也会被当成掉线，重连后要再过 100 帧（约 0.6s）才有图
 
 时间戳链路见「时间基准」。自检跑 `timestamp_check`：帧间隔是否恒为 6.047ms、到手延迟是否稳定、设备时钟相对主机漂多少 ppm。
 
@@ -404,6 +427,5 @@ $C_d$**。好处是 `drag_fit` 与 `Aimer` 用同一个式子，3~7 m 上自洽�
 
 空气阻力：`air_drag_k` 已接进 `Aimer::solve`（默认 0），用 `drag_fit` 打靶反解后填进去即可。
 
-`Yolo` 回填 `Armor::corners` 与 `Armor::unit`（网络类别序号，0 起）；置信度与 `Armor::alive`
-还没有消费者，仍是默认值，要用再加。
+`Yolo` 回填 `Armor::corners` 与 `Armor::unit`（网络类别序号，0 起）；置信度与 `Armor::alive` 还没有消费者，仍是默认值，要用再加。
 
