@@ -51,6 +51,7 @@ cmake --build build -j
 ./build/apps/auto_aim configs/auto_aim.yaml               # 总链路，下发 mode 0 / 1 / 2
 ./build/calibration/timestamp_check configs/auto_aim.yaml # 时间戳链路自检
 ./build/calibration/detector_tuning configs/auto_aim.yaml # 检测参数标定，ESC 退出
+./build/calibration/thread_scan configs/auto_aim.yaml     # OpenCV 线程数扫描，填回 opencv_threads
 ./build/calibration/capture configs/auto_aim.yaml configs/calibration.yaml assets/calib # 采集标定图
 ./build/calibration/camera_calib configs/calibration.yaml assets/calib # 算内参，打印可粘贴的 yaml
 ```
