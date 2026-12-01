@@ -8,10 +8,10 @@
 
 #include "armor.hpp"
 
-class ArmorModel; // 部署库的接口类，只前向声明，头文件不传播第三方依赖
-
 namespace vision
 {
+
+class Yolo; // 网络检测，只在 detector.cpp 里建
 
 // 检测参数：Detector 与调参工具共用这一份定义，避免两边各写一套
 struct DetectorParams
@@ -65,8 +65,7 @@ class Detector
     mutable cv::Mat mask_;        // 色差与亮度取与，得到灯条像素
     mutable cv::Mat closed_;      // 闭运算结果
 
-    std::unique_ptr<ArmorModel> model_; // 非空表示走网络，传统那套不用
-    int my_color_ = 0;                  // 部署库 1 是我方蓝、0 是我方红，与 is_red 相反
+    std::unique_ptr<Yolo> yolo_; // 非空表示走网络，传统那套不用
 };
 
 } // namespace vision

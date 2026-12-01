@@ -40,8 +40,11 @@ foreach(module ${MODULES})
   target_link_libraries(${module} PUBLIC ${OpenCV_LIBS} Eigen3::Eigen PRIVATE yaml-cpp)
 endforeach()
 
-# 只有检测用得到部署库
-target_link_libraries(detector PRIVATE NNdeployment_lib)
+# 网络检测：YOLO 一条路，只有 detector 用得到
+add_library(yolo STATIC src/yolo.cpp)
+target_include_directories(yolo PUBLIC ${CMAKE_SOURCE_DIR}/include ${OpenCV_INCLUDE_DIRS})
+target_link_libraries(yolo PUBLIC ${OpenCV_LIBS} Eigen3::Eigen NNdeployment_lib) # 接口类型在 yolo.hpp 里
+target_link_libraries(detector PRIVATE yolo)
 
 # PlotJuggler 推送：测试工具共用，不依赖 OpenCV
 add_library(plotter STATIC src/plotter.cpp)
