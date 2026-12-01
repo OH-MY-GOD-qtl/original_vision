@@ -25,6 +25,7 @@ class Aimer
     int best_plate(const Target &target, double t) const; // t 时刻最正面朝向相机的板
 
     double gravity_;          // 重力加速度，m/s²，方向竖直向下
+    double air_drag_k_;       // 空气阻力系数，1/m，0 表示不算阻力
     double lost_hold_s_;      // 丢失目标后原位停留时长
     double return_rad_per_s_; // 归位角速度
     double latency_s_;        // 曝光中点到云台到位的延迟，s

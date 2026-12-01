@@ -52,6 +52,7 @@ cmake --build build -j
 ./build/calibration/timestamp_check configs/auto_aim.yaml # 时间戳链路自检
 ./build/calibration/detector_tuning configs/auto_aim.yaml # 检测参数标定，ESC 退出
 ./build/calibration/thread_scan configs/auto_aim.yaml     # OpenCV 线程数扫描，填回 opencv_threads
+./build/calibration/drag_fit configs/auto_aim.yaml 5,18   # 静止靶纵向偏差反解空气阻力系数 k
 ./build/calibration/capture configs/auto_aim.yaml configs/calibration.yaml assets/calib # 采集标定图
 ./build/calibration/camera_calib configs/calibration.yaml assets/calib # 算内参，打印可粘贴的 yaml
 ```
@@ -197,6 +198,7 @@ target.armor(t, i)
 - 选板只让光轴跳 **3.33°**（四块板在 5m 处只占视场 ±2.3°），不需要滞回
 - `latency_ms` 视觉内部测不出来（`timestamp_check` 只量到帧到手，剩下的全在下游），靠打运动靶标定
 - 重力下坠 $\frac{1}{2}gt^2$ 从 $y$ 减掉（$y$ 朝下，减 $y$ 即抬高），最后才转成世界系 yaw / pitch
+- 飞行时间默认按 $d/v_0$；`air_drag_k` 非 0 时换成二次阻力的 $t = (e^{kd}-1)/(k v_0)$，重力项与预瞄时刻自动跟着变长。阻力造成的偏差是**系统性偏下**，开火门看不见，只能靠靶纸反解，见「弹道阻力标定」
 - 前馈 `yaw_vel` / `pitch_vel` 是预瞄点的光轴角速度：对预瞄模型在 `hit` 前后各取 5ms 做中心差分，实测与解析导数差 0.06%
 - **不能用帧间差分**：换板时光轴瞬跳 3.33°，6ms 帧间隔会算出 550°/s 的假尖峰；模型差分与帧率无关，也不受换板影响。二阶导仍填 0
 - 无目标时先原位停留 `lost_hold_ms`，再按 `return_deg_per_s` 缓慢归零；**两轴都回到 0 后 `mode` 发 0，把云台交还电控**；首帧以云台当前姿态为原位，避免上电无目标直接下发 0,0 把云台拽向世界零点
@@ -272,6 +274,28 @@ target.armor(t, i)
 棋盘格几何只放在 `configs/calibration.yaml`：`pattern_cols` / `pattern_rows` 是**内角点**数
 （格子数减一），`square_mm` 是方格边长。平均重投影误差 0.5 px 以内可用。
 
+## 弹道阻力标定
+
+`Aimer::solve` 默认只补偿重力（$\frac12gt^2$）。23 m/s 的泡沫弹，阻力减速度与 $g$ 同量级
+（7~16 m/s²）；二维弹道积分给出的多余下坠是 5 m 处约 18 mm（1/3 板高）、7 m 处约 52 mm
+（接近一个板高），而且是系统性的偏下 —— 开火门看不见它（比的是指令与云台方向，弹道误差
+已经烘在指令里）。
+
+在静止靶上量出「弹着点比瞄准点低多少」就能反解出阻力系数：
+
+1. 打静止靶，3 / 4 / 5 / 6 / 7 m 各一组，**每组 10 发取中位数**；只记**纵向**，横向受 yaw 偏差与风影响
+2. 距离用卷尺，误差 < 5 cm —— 拟合对距离是指数敏感的
+3. 打靶前把 `bullet_speed` 改成当前档位的实测弹速（`air_drag_k` 与弹速无关，但反解用的是这个 $v_0$）
+4. 跑 `./build/calibration/drag_fit configs/auto_aim.yaml 5,18 7,52`，输出 $k$ 与逐组残差
+
+**残差 RMS > 10 mm 就别信这个 $k$**：要么散布压过了偏差，要么不是纯二次阻力。
+
+一维解析式 $t=(e^{kd}-1)/(kv_0)$ 比二维积分保守：同一个 $k$ 会多算约 35% 的下坠，所以反解出的
+$k$ 比"物理阻力系数"小（真值 0.022 的弹丸会拟合到 0.015 上下）。**这是有效系数，不是教科书上的
+$C_d$**。好处是 `drag_fit` 与 `Aimer` 用同一个式子，3~7 m 上自洽后残差 < 1 mm，不需要 RK4。
+
+`air_drag_k` 已经接在 `Aimer::solve` 里，默认 `0.0` 与不算阻力时逐位一致；测出来直接改 YAML 就生效，不用动代码。
+
 ## 下位机通信
 
 `Gimbal` 独占一个串口（默认 `/dev/ttyACM0`，115200 8N1），双向定长帧，小端，结构体紧凑无填充。
@@ -344,4 +368,6 @@ target.armor(t, i)
 按顺序补齐：`latency_ms` 的 12.0 是估值，要打运动靶标定一次；`fire_miss_mm` / `fire_delay_ms` 也一样，先看真机 `err/*` 分布再收。
 
 速度前馈（`yaw_vel` / `pitch_vel`）已接，标定后再看是否需要二阶导。
+
+空气阻力：`air_drag_k` 已接进 `Aimer::solve`（默认 0），用 `drag_fit` 打靶反解后填进去即可。
 

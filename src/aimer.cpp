@@ -10,6 +10,12 @@ namespace
 
 constexpr double vel_step_s = 0.005; // 前馈中心差分的半步长，预瞄模型是解析的，5ms 已足够准
 
+// 二次阻力下飞完水平距离 d 的时间；k = 0 时退化成 d/v0，与不算阻力完全一致
+double flight_time(double k, double d, double v0)
+{
+    return k > 0.0 ? std::expm1(k * d) / (k * v0) : d / v0;
+}
+
 // 朝 0 走一步，单步不超过 step
 double toward_zero(double value, double step)
 {
@@ -29,6 +35,7 @@ Aimer::Aimer(const std::string &config_path)
 {
     const YAML::Node yaml = YAML::LoadFile(config_path); // 缺少配置项或类型错误会抛异常
     gravity_ = yaml["gravity"].as<double>();
+    air_drag_k_ = yaml["air_drag_k"].as<double>();
     lost_hold_s_ = yaml["lost_hold_ms"].as<double>() / 1000.0;
     return_rad_per_s_ = yaml["return_deg_per_s"].as<double>() * deg2rad;
     latency_s_ = yaml["latency_ms"].as<double>() / 1000.0;
@@ -101,8 +108,9 @@ Command Aimer::solve(const Target &target, double bullet_speed) const
 {
     // 预瞄点越远飞行时间越长，时间越长预瞄点又越远，先粗算一轮再修正
     const double now_range = target.armor(0.0).norm();
-    const Eigen::Vector3d rough = target.armor(now_range / bullet_speed + latency_s_);
-    const double flight = rough.norm() / bullet_speed;
+    const double coarse = flight_time(air_drag_k_, now_range, bullet_speed);
+    const Eigen::Vector3d rough = target.armor(coarse + latency_s_);
+    const double flight = flight_time(air_drag_k_, rough.norm(), bullet_speed);
 
     // 曝光中点到云台到位还要 latency_s_，那时板子已经又走了一段，一起算进预瞄
     const double hit = flight + latency_s_;

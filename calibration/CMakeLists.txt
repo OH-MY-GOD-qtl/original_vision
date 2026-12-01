@@ -10,6 +10,9 @@ add_executable(thread_scan thread_scan.cpp)
 target_link_libraries(thread_scan PRIVATE camera detector)
 set_target_properties(thread_scan PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARCH}")
 
+add_executable(drag_fit drag_fit.cpp)
+target_link_libraries(drag_fit PRIVATE yaml-cpp)
+
 add_executable(capture capture.cpp)
 target_link_libraries(capture PRIVATE camera)
 set_target_properties(capture PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARCH}")
