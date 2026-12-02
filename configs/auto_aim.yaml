@@ -37,9 +37,13 @@ armor_tilt_deg: 112 # 板面与地面的夹角，度；竖直板为 90，大于 
 handeye_yaw_deg: 0.0
 handeye_pitch_deg: 0.0
 handeye_roll_deg: 0.0
-# 光心相对云台原点，mm，x 右 y 下 z 前（相机在炮管左边，故 x 取负）
+# 光心相对 pitch 轴最近点，mm，x 右 y 下 z 前（相机在炮管左边，故 x 取负）
 # 该向量随俯仰转动，因为相机装在俯仰臂上
 handeye_offset_mm: [-54.12, 8.00, 157.00]
+# 内关节 pitch 轴与外关节 yaw 轴异面时的偏置：yaw 轴 → pitch 轴最近点，mm
+# 取内关节零位（pitch=0）的 x 右 y 下 z 前，公垂线水平所以 y 理论为 0
+# 只转 yaw 时静止目标的世界 x/z 会画圆，圆半径 = |该向量|；全 0 表示按相交处理
+pitch_axis_offset_mm: [0.0, 0.0, 0.0]
 
 # ---- 跟踪 ----
 armor_radius: 200.0               # 装甲板到旋转中心的水平距离，mm，板子尺寸固定所以写死

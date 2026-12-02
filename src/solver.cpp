@@ -54,12 +54,15 @@ Solver::Solver(const std::string &config_path)
 
     const auto offset = yaml["handeye_offset_mm"].as<std::vector<double>>();
     t_camera2gimbal_ = Eigen::Vector3d(offset[0], offset[1], offset[2]) / 1000.0;
+    // 两轴异面偏置，加在内关节旋转之外，不随 pitch 转
+    const auto axis_offset = yaml["pitch_axis_offset_mm"].as<std::vector<double>>();
+    t_pitch_axis_ = Eigen::Vector3d(axis_offset[0], axis_offset[1], axis_offset[2]) / 1000.0;
 }
 
 void Solver::set_attitude(double yaw, double pitch)
 {
-    R_gimbal2world_ = Eigen::AngleAxisd(yaw, Eigen::Vector3d::UnitY()) *
-                      Eigen::AngleAxisd(pitch, Eigen::Vector3d::UnitX()); // pitch 正为向上
+    R_yaw_ = Eigen::AngleAxisd(yaw, Eigen::Vector3d::UnitY());
+    R_pitch_ = Eigen::AngleAxisd(pitch, Eigen::Vector3d::UnitX()); // pitch 正为向上
 }
 
 void Solver::solve(Armor &armor)
@@ -73,14 +76,15 @@ void Solver::solve(Armor &armor)
 
     const Eigen::Vector3d p_camera(tvec.at<double>(0), tvec.at<double>(1), tvec.at<double>(2));
     const Eigen::Vector3d p_pitch = R_camera2gimbal_ * p_camera + t_camera2gimbal_; // 相机系 → 俯仰系
-    armor.xyz = R_gimbal2world_ * p_pitch; // 俯仰系 → 世界系，云台转动时静止目标坐标不变
+    // 俯仰系 → 世界系，云台转动时静止目标坐标不变
+    armor.xyz = R_yaw_ * (R_pitch_ * p_pitch + t_pitch_axis_);
 
     // 板面朝向只要旋转的第三列：模型 +z 指向板内，取负才是朝外
     cv::Mat rotation;
     cv::Rodrigues(rvec, rotation);
     const Eigen::Vector3d n_camera(-rotation.at<double>(0, 2), -rotation.at<double>(1, 2),
                                    -rotation.at<double>(2, 2));
-    const Eigen::Vector3d n_world = R_gimbal2world_ * (R_camera2gimbal_ * n_camera);
+    const Eigen::Vector3d n_world = R_yaw_ * (R_pitch_ * (R_camera2gimbal_ * n_camera));
     armor.yaw = std::atan2(n_world.x(), n_world.z());
 
     armor.solved = true;
@@ -98,10 +102,11 @@ std::array<cv::Point2f, 4> Solver::project(
     for (const auto &p : model_)
     {
         const Eigen::Vector3d p_world = xyz + rotation * Eigen::Vector3d(p.x, p.y, p.z);
-        // 世界系 → 俯仰系 → 相机系，hand-eye 的逆变换
+        // 世界系 → yaw 系去偏置 → 俯仰系 → 相机系，hand-eye 的逆变换
+        const Eigen::Vector3d p_pitch =
+            R_pitch_.inverse() * (R_yaw_.inverse() * p_world - t_pitch_axis_);
         const Eigen::Vector3d p_camera =
-            R_camera2gimbal_.transpose() *
-            (R_gimbal2world_.inverse() * p_world - t_camera2gimbal_);
+            R_camera2gimbal_.transpose() * (p_pitch - t_camera2gimbal_);
         points.emplace_back(static_cast<float>(p_camera.x()), static_cast<float>(p_camera.y()),
                             static_cast<float>(p_camera.z()));
     }
