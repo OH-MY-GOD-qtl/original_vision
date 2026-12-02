@@ -33,7 +33,7 @@ Camera ──Frame{img, t}──► Detector ──Armor──► Solver ──�
 - C++17、CMake ≥ 3.16
 - OpenCV 4.x、Eigen3、yaml-cpp
 - CUDA 13.x + TensorRT 11.x（模型检测用，要 `libnvinfer` 与 `libcudart`）
-- 海康 MVS SDK（已放在 `third_party/`，无需额外安装）
+- 海康 MVS SDK 4.9.0.3（amd64 / arm64 两套已放在 `third_party/`，按机器架构自动选）
 - 相机：MV-CS016-10UC（USB3，1440×1080，BayerRG8）
 
 ## 构建
