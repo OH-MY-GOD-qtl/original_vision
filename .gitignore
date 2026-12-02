@@ -28,5 +28,8 @@ MvSdkLog/
 # ---- 标定采集的图片 ----
 assets/calib/
 
+# ---- 个人工程笔记（不入库）----
+vision-engineering-lessons.md
+
 # ---- ONNX 生成的 TensorRT 引擎（与 GPU / CUDA / TRT 版本绑定，换机重生成）----
 assets/yolo/*.engine
