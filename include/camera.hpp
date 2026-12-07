@@ -35,8 +35,10 @@ class Camera
     void *handle = nullptr;                             // MV_CC 句柄，用 void* 保持头文件不依赖 SDK
     double exposure_us = 0.0;                           // SDK 单位，重连后要重新下发
     double gain = 0.0;                                  // 重连后要重新下发
+    bool flip_180 = false;                              // 倒装：把图转 180°，下游一律按正装处理
     std::chrono::microseconds exposure_half{0};         // 设备戳标记曝光开始，加回一半才是曝光中点
     std::chrono::steady_clock::time_point host_epoch{}; // 设备时钟零点对应的主机时刻
+    cv::Mat bayer_; // SDK 缓冲的拷贝，复用；转码放在释放缓冲之后，不占相机的队列
 };
 
 } // namespace vision

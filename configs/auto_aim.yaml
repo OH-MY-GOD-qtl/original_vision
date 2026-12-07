@@ -3,11 +3,16 @@
 # ---- 相机 ----
 exposure_ms: 5.0
 gain: 16.0
+# 相机倒装（上下反）填 180：取流后把图转 180°，下游角点顺序与手眼都按正装处理
+# 内参是相对 Camera 输出的图算的：改这里必须重跑 capture + camera_calib
+# 不重标就手工镜像：cx→W-1-cx、cy→H-1-cy、p1/p2 取反，k1/k2/k3 不变
+# 不能翻 bayer_：180° 把 RGGB 相位变成 BGGR，红蓝互换
+image_flip: 0
 
 # ---- 检测 ----
 opencv_threads: 8           # OpenCV 全局线程数，本机扫出 8 最优（32→8 省 0.57ms/帧），换机要重扫
 enemy_color: "blue"         # red 或 blue
-detector: "classic"         # model 走网络，classic 走下面那套灯条法
+detector: "model"           # model 走网络，classic 走下面那套灯条法
 # 引擎与 GPU / CUDA / TRT 版本绑定，换机重生成：
 # trtexec --onnx=assets/yolo/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx \
 #   --saveEngine=assets/yolo/Infantry-v8n-fp16-20260726.engine

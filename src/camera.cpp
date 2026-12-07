@@ -1,5 +1,6 @@
 #include "camera.hpp"
 
+#include <cstring>
 #include <stdexcept>
 #include <thread>
 
@@ -36,6 +37,11 @@ Camera::Camera(const std::string &config_path)
     const YAML::Node yaml = YAML::LoadFile(config_path); // 缺少配置项或类型错误会抛异常
     const double exposure_ms = yaml["exposure_ms"].as<double>();
     gain = yaml["gain"].as<double>();
+
+    const int flip_deg = yaml["image_flip"].as<int>(); // 0 正装，180 倒装
+    if (flip_deg != 0 && flip_deg != 180)
+        throw std::runtime_error("image_flip 只支持 0 或 180");
+    flip_180 = flip_deg == 180;
 
     exposure_us = exposure_ms * 1000.0; // 配置为 ms，SDK 为 us
     exposure_half = std::chrono::microseconds(static_cast<long long>(exposure_us / 2));
@@ -123,14 +129,20 @@ void Camera::read(Frame &frame)
             std::this_thread::sleep_for(std::chrono::milliseconds(100)); // 等 USB 重新枚举
     }
 
-    const cv::Mat bayer(raw.stFrameInfo.nHeight, raw.stFrameInfo.nWidth, CV_8U, raw.pBufAddr);
-    cv::cvtColor(bayer, frame.img, cv::COLOR_BayerRG2RGB); // 写进 frame.img，复用其内存
+    // 先拷出来归还 SDK 缓冲再转码：Bayer→RGB 有 10ms 长尾，占着缓冲会让相机丢帧
+    const size_t bytes = size_t(raw.stFrameInfo.nWidth) * raw.stFrameInfo.nHeight;
+    bayer_.create(raw.stFrameInfo.nHeight, raw.stFrameInfo.nWidth, CV_8U); // 尺寸不变就复用
+    std::memcpy(bayer_.data, raw.pBufAddr, bytes);
 
     // 设备戳打在曝光开始，加一半才是曝光中点
-    // 转码成功后才写时间戳，图像与时间戳永远同一帧
     frame.timestamp = host_epoch + ticks(device_time(raw)) + exposure_half;
 
     MV_CC_FreeImageBuffer(handle, &raw);
+
+    cv::cvtColor(bayer_, frame.img, cv::COLOR_BayerRG2RGB); // 写进 frame.img，复用其内存
+    // 倒装：转 180° 后与正装等价；不能翻 bayer_，RGGB 会变 BGGR、红蓝互换
+    if (flip_180)
+        cv::flip(frame.img, frame.img, -1);
 }
 
 } // namespace vision
