@@ -50,7 +50,7 @@ int main(int, char *argv[])
 
     vision::Plotter plotter;
 
-    cv::namedWindow("aimer_test", cv::WINDOW_NORMAL);
+    cv::namedWindow("aimer_test", cv::WINDOW_AUTOSIZE);
 
     std::vector<double> misses; // 最近 window 帧的 miss，mm；只统计有目标的帧
     bool fired = false;         // 上一帧的 shoot，用来看翻转时刻

@@ -32,7 +32,7 @@ int main(int, char *argv[])
     vision::Aimer aimer(config_path);
     vision::Gimbal gimbal(config_path);
 
-    cv::namedWindow("tracker_test", cv::WINDOW_NORMAL);
+    cv::namedWindow("tracker_test", cv::WINDOW_AUTOSIZE);
 
     vision::Frame frame;
     while (true)

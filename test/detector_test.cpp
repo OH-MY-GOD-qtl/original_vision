@@ -28,7 +28,7 @@ int main(int, char *argv[])
     vision::Detector detector(config_path);
 
     vision::Frame frame;
-    cv::namedWindow("detector_test", cv::WINDOW_NORMAL);
+    cv::namedWindow("detector_test", cv::WINDOW_AUTOSIZE);
 
     while (true)
     {

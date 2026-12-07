@@ -45,7 +45,7 @@ int main(int, char *argv[])
     vision::Solver solver(config_path);
 
     vision::Frame frame;
-    cv::namedWindow("solver_test", cv::WINDOW_NORMAL);
+    cv::namedWindow("solver_test", cv::WINDOW_AUTOSIZE);
 
     std::vector<double> dists; // 静止目标的测距样本
     std::vector<double> yaws;  // 世界系 yaw 样本

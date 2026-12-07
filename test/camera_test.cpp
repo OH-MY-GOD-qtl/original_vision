@@ -11,7 +11,7 @@
 // 显示：窗口、刷新、按键退出
 struct Viewer
 {
-    Viewer() { cv::namedWindow("img", cv::WINDOW_NORMAL); }
+    Viewer() { cv::namedWindow("img", cv::WINDOW_AUTOSIZE); }
 
     bool show(const cv::Mat &img) // 返回 true 表示用户按 q 退出
     {

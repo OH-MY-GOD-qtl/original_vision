@@ -38,7 +38,7 @@ int main(int, char *argv[])
 
     vision::Plotter plotter;
 
-    cv::namedWindow("auto_aim_test", cv::WINDOW_NORMAL);
+    cv::namedWindow("auto_aim_test", cv::WINDOW_AUTOSIZE);
 
     vision::Frame frame;
     camera.read(frame); // 首帧只用来定帧率基准
