@@ -7,7 +7,7 @@ gain: 16.0
 # ---- 检测 ----
 opencv_threads: 8           # OpenCV 全局线程数，本机扫出 8 最优（32→8 省 0.57ms/帧），换机要重扫
 enemy_color: "blue"         # red 或 blue
-detector: "model"           # model 走网络，classic 走下面那套灯条法
+detector: "classic"         # model 走网络，classic 走下面那套灯条法
 # 引擎与 GPU / CUDA / TRT 版本绑定，换机重生成：
 # trtexec --onnx=assets/yolo/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx \
 #   --saveEngine=assets/yolo/Infantry-v8n-fp16-20260726.engine
