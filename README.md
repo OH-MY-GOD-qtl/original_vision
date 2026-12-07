@@ -4,6 +4,8 @@
 
 链路、接口、配置、构建与标定工具都已就位。
 
+代码在两台机器上通用：开发机是 Windows + WSL（CUDA 13 / TensorRT 11），部署机是 Jetson Orin（JetPack，CUDA 12.6 / TensorRT 10.3 / aarch64）。两边只差 `trtexec` 的路径和引擎要各自重建，见「构建」。
+
 ## 当前状态
 
 | 模块 | 状态 | 职责 |
@@ -32,7 +34,8 @@ Camera ──Frame{img, t}──► Detector ──Armor──► Solver ──�
 
 - C++17、CMake ≥ 3.16
 - OpenCV 4.x、Eigen3、yaml-cpp
-- CUDA 13.x + TensorRT 11.x（模型检测用，要 `libnvinfer` 与 `libcudart`）
+- CUDA 13.x + TensorRT 11.x（模型检测用，要 `libnvinfer` 与 `libcudart`）—— 开发机（Windows + WSL）
+- 部署机是 Jetson Orin（JetPack 自带）：CUDA 12.6 + TensorRT 10.3、aarch64，`trtexec` 在 `/usr/src/tensorrt/bin/` 下、不在 `PATH` 里
 - 海康 MVS SDK 4.9.0.3（amd64 / arm64 两套已放在 `third_party/`，按机器架构自动选）
 - 相机：MV-CS016-10UC（USB3，1440×1080，BayerRG8）
 
@@ -43,16 +46,31 @@ cmake -S . -B build
 cmake --build build -j
 ```
 
-`CMakeLists.txt` 里直接 `find_library(nvinfer / cudart)`、CUDA 头文件按 `/usr/local/cuda` 取，不走 `find_package(CUDAToolkit)`：WSL 的 `PATH` 上有 Windows 版 `nvcc`，那套探测要白跑 10~25 秒。
+`CMakeLists.txt` 里直接 `find_library(nvinfer / cudart)`、CUDA 头文件按 `/usr/local/cuda` 取，不走 `find_package(CUDAToolkit)`：WSL 的 `PATH` 上有 Windows 版 `nvcc`，那套探测要白跑 10~25 秒。Orin 上 `/usr/local/cuda` 指向 12.6，同一套写法照用、不用改。
 
-TensorRT 引擎与 GPU 架构、CUDA、TensorRT 版本绑定，所以只入库 ONNX，引擎在目标机上生成（已加进 `.gitignore`）：
+TensorRT 引擎与 GPU 架构、CUDA、TensorRT 版本绑定，所以只入库 ONNX，引擎在目标机上生成（已加进 `.gitignore`）。
+
+两台机器各是各自的引擎，在哪台跑就在哪台生成，不能互相拷。
+
+开发机（WSL，TensorRT 11）——`trtexec` 在 `PATH` 上：
 
 ```bash
 trtexec --onnx=assets/yolo/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx \
   --saveEngine=assets/yolo/Infantry-v8n-fp16-20260726.engine
 ```
 
-TensorRT 11 已经没有 `--fp16` 选项（强类型网络是默认），ONNX 自带 FP16 权重；引擎的张量仍是 `images` 1×3×480×640 / `output0` 1×21×6300、类型 fp32。
+部署机（Jetson Orin，TensorRT 10.3）——`trtexec` 不在 `PATH` 上，必须写全路径：
+
+```bash
+/usr/src/tensorrt/bin/trtexec --onnx=assets/yolo/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx \
+  --saveEngine=assets/yolo/Infantry-v8n-fp16-20260726.engine
+```
+
+嫌长就 `echo 'export PATH=$PATH:/usr/src/tensorrt/bin' >> ~/.bashrc` 后重开终端。
+
+两边都不用加 `--fp16`：TensorRT 11 已经没有这个选项（强类型网络是默认），TensorRT 10 直接按 ONNX 自带的 FP16 权重走。引擎的张量仍是 `images` 1×3×480×640 / `output0` 1×21×6300、类型 fp32。
+
+`trtexec` 最后打印 `&&&& PASSED TensorRT.trtexec` 就是成了，产物是 `assets/yolo/` 下那个 `.engine`（Orin 上 14 MB）。实测 GPU 纯算：开发机 0.49ms，Orin 5.8ms、端到端约 6.1ms（`--iterations` 默认 10 轮预热后）。
 
 ## 运行
 
@@ -171,7 +189,8 @@ third_party/   海康 MVS SDK
 - 角点落地前过两道几何关：**落在原图外**、**四点不构成凸四边形**（面积 < 1 px² 或内角叉积与绕向反号）。自交或共线的四点交给 PnP 会解出一个数值上成功、物理上荒谬的位姿，这类误检传统法靠 11 项几何先验挡，模型路径只能自己挡。真板的正视与斜视投影都通过，只挡退化四边形
 - 引擎输出的特征数不是 21 时**构造阶段就抛异常**：布局与 `decode` 绑定，换模型必须同步改，静默解错比启动失败危险得多
 - 不做白板历史过滤：`color_id == 2`（白）直接返回。上游要求「近 5 帧同位置出现过同类别敌方颜色、IoU > 0.3」才认白板，会把前哨站、基地这类白色装甲板静默吞掉
-- 1440×1080 实测：GPU 纯算 0.49ms，`detect()` 端到端 3.3ms；同一帧与传统法比角点差 5px 内，与上游部署库逐帧对照（2800 帧、1047 个目标）角点偏差 0.0000px
+- 1440×1080 实测（开发机 WSL）：GPU 纯算 0.49ms，`detect()` 端到端 3.3ms；同一帧与传统法比角点差 5px 内，与上游部署库逐帧对照（2800 帧、1047 个目标）角点偏差 0.0000px
+- 同一份 ONNX 在 Orin 上重建后，GPU 纯算 5.8ms（`trtexec` 实测，端到端约 6.1ms）；Orin 是 Jetson 共享内存架构，比独显慢属正常，帧预算仍是 6.047ms 一帧（165fps），够用
 - 引擎与 GPU 架构、CUDA、TensorRT 版本绑定，换机器或升级都用 `trtexec` 重新生成，命令见上一节
 
 以下为 `classic` 的流程：
