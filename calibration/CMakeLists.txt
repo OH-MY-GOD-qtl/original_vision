@@ -23,3 +23,7 @@ set_target_properties(burst_capture PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARC
 
 add_executable(camera_calib camera_calib.cpp)
 target_link_libraries(camera_calib PRIVATE ${OpenCV_LIBS} yaml-cpp)
+
+add_executable(handeye_calib handeye_calib.cpp)
+target_link_libraries(handeye_calib PRIVATE camera gimbal yaml-cpp)
+set_target_properties(handeye_calib PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARCH}")

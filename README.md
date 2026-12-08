@@ -106,9 +106,10 @@ trtexec --onnx=assets/yolo/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx \
 ./build/calibration/drag_fit configs/auto_aim.yaml 5,18   # 静止靶纵向偏差反解空气阻力系数 k
 ./build/calibration/capture configs/auto_aim.yaml configs/calibration.yaml assets/calib # 采集标定图
 ./build/calibration/camera_calib configs/calibration.yaml assets/calib # 算内参，打印可粘贴的 yaml
+./build/calibration/handeye_calib configs/auto_aim.yaml configs/calibration.yaml # 手眼：棋盘格 + 转云台
 ```
 
-前三项的操作细节见「检测参数标定」「相机内参标定」「弹道阻力标定」；`thread_scan`
+操作细节见「检测参数标定」「相机内参标定」「手眼标定」「弹道阻力标定」；`thread_scan`
 扫完把最优值填回 `opencv_threads` 即可，没有额外步骤。
 
 ## 目录
@@ -156,7 +157,8 @@ third_party/   海康 MVS SDK
 - 一个函数一条直线：早返回代替嵌套 `if`
 - 理想环境不加防御：不查返回码、不 `try`/`catch`、不 clamp、不缓存兜底（相机取帧超时除外，见「相机模块」）
 - 注释一行一条贴代码，不留多行注释块，也不写「1. 2. 3.」的分节注释
-- 体量有硬上限：单文件 ≤ 250 行、单函数 ≤ 80 行（现最大 234 / 69）；顶到上限先怀疑塞了两件事
+- 体量有硬上限：单文件 ≤ 250 行、单函数 ≤ 80 行；生产模块现最大 234 / 69，
+  `calibration/handeye_calib.cpp` 经用户同意不压文件长度（381 行），函数仍按 80 行拆
 
 **写之前三问**：只改 yaml 能解决吗？能塞进已有模块吗？删掉这段，命中会变差吗？——三个都答「不能 / 不会」，就别写。
 
@@ -355,6 +357,27 @@ target.armor(t, i)
 会把图转正，检测、解算、手眼全都按正装处理。但 `camera_matrix` 是相对**翻转后的图**算的，改了
 `image_flip` 必须重跑上面两步（`capture` 存的也是翻正后的图）；不想重标就手工镜像：
 $c_x\to W-1-c_x$、$c_y\to H-1-c_y$、$p_1,p_2$ 取反，$k_1,k_2,k_3$ 不变。
+
+## 手眼标定
+
+相机装在俯仰臂上，手眼就是「相机 → 俯仰系」的旋转与平移；`pitch_axis_offset_mm` 是 yaw 轴到
+pitch 轴的公垂线偏置。三者一起用 `handeye_calib` 标：
+
+1. 棋盘格固定不动，底盘也别动（云台的世界 yaw 参考来自底盘/IMU）；`auto_aim.yaml` 的
+   `com_port` 必须指向电控。工具只读串口，云台用遥控或调试口摆姿势。
+2. 跑 `./build/calibration/handeye_calib configs/auto_aim.yaml configs/calibration.yaml`。
+   预览上会叠加识别到的角点；按 `s` 采一组「棋盘格位姿 + 该帧曝光中点的云台姿态」，按 `d`
+   撤销上一组，按 `q` 解算。采 8~15 组：yaw 左右摆、pitch 上下摆，**两个轴都要动至少 5°**；
+   棋盘格全程完整在画面里，采的时候尽量停稳。同一姿势重复按 `s` 会被拒绝。
+3. 终端逐组打印重投影误差，最后打印可直接粘贴的配置。判据：
+   - `roll 分离度 < 0.05`：只动了一个轴，roll 解不出来，重采
+   - 重投影误差 `< 1px` 干净，`> 3px` 说明角点、姿态或「棋盘格动了」有问题
+4. 粘贴后跑 `solver_test` 看洋红线与重投影，再跑 `tracker_test` 看跟踪。
+
+`pitch_axis_offset_mm` 只有一个 z 分量：公垂线同时垂直于 yaw 轴与 pitch 轴。x 的滑动与
+`handeye_offset_mm` 的 x 互相抵消；y 的滑动等于把世界高度原点沿 yaw 轴挪一段，棋盘格的世界 y
+也同步挪，不影响相机到目标的相对几何。工具固定 x/y = 0（y = 0 即把原点取在 pitch 轴高度），
+所以 `handeye_offset_mm` 的 x 与 CAD 直接量到的值可能差一个平移，这是规范选择，不是误差。
 
 ## 弹道阻力标定
 
