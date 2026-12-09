@@ -126,8 +126,10 @@ Gimbal::Gimbal(const std::string &config_path)
 
 Gimbal::~Gimbal()
 {
-    if (fd_ >= 0)
-        ::close(fd_);
+    if (fd_ < 0)
+        return;
+    ::tcdrain(fd_); // 等积压字节发完再关：close 会把没发出的最后一帧（常是 mode 0）丢掉
+    ::close(fd_);
 }
 
 void Gimbal::read()
