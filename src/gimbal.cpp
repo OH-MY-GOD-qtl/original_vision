@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
@@ -106,7 +107,8 @@ Gimbal::Gimbal(const std::string &config_path)
 
     fd_ = ::open(port.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK); // 电控高频发送时写不能阻塞视觉循环
     if (fd_ < 0)
-        throw std::runtime_error("打不开串口 " + port);
+        throw std::runtime_error("打不开串口 " + port + "：" + std::strerror(errno) +
+                                 "（EACCES 表示当前用户不在 dialout 组，或设备被占用）");
 
     termios tio{};
     ::tcgetattr(fd_, &tio);
@@ -168,13 +170,13 @@ void Gimbal::read()
         if (crc16(reinterpret_cast<const uint8_t *>(&frame), sizeof frame - 2) != frame.crc16)
             continue;
 
-        yaw_ = frame.yaw;
+        yaw_ = -frame.yaw;
         pitch_ = frame.pitch;
-        yaw_vel_ = frame.yaw_vel;
+        yaw_vel_ = -frame.yaw_vel;
         pitch_vel_ = frame.pitch_vel;
         bullet_speed_ = frame.bullet_speed;
 
-        history_.push_back({stamp, frame.yaw, frame.pitch});
+        history_.push_back({stamp, yaw_, pitch_});
         if (history_.size() > history_len)
             history_.pop_front();
     }
@@ -216,9 +218,9 @@ void Gimbal::send(const Command &command)
     FrameToGimbal frame{};
     std::memcpy(frame.head, frame_head, sizeof frame.head);
     frame.mode = mode_of(command);
-    frame.yaw = static_cast<float>(command.yaw);
-    frame.yaw_vel = static_cast<float>(command.yaw_vel);
-    frame.yaw_acc = static_cast<float>(command.yaw_acc);
+    frame.yaw = static_cast<float>(-command.yaw);
+    frame.yaw_vel = static_cast<float>(-command.yaw_vel);
+    frame.yaw_acc = static_cast<float>(-command.yaw_acc);
     frame.pitch = static_cast<float>(command.pitch);
     frame.pitch_vel = static_cast<float>(command.pitch_vel);
     frame.pitch_acc = static_cast<float>(command.pitch_acc);
