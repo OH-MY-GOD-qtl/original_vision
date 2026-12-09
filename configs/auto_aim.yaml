@@ -7,7 +7,7 @@ gain: 16.0
 # 内参是相对 Camera 输出的图算的：改这里必须重跑 capture + camera_calib
 # 不重标就手工镜像：cx→W-1-cx、cy→H-1-cy、p1/p2 取反，k1/k2/k3 不变
 # 不能翻 bayer_：180° 把 RGGB 相位变成 BGGR，红蓝互换
-image_flip: 0
+image_flip: 180
 
 # ---- 检测 ----
 opencv_threads: 8           # OpenCV 全局线程数，本机扫出 8 最优（32→8 省 0.57ms/帧），换机要重扫
@@ -39,7 +39,7 @@ lightbar_length: 55
 lightbar_gap: 130
 armor_tilt_deg: 112 # 板面与地面的夹角，度；竖直板为 90，大于 90 表示上边缘后仰
 # 手眼：相机相对炮管的安装角，度；正为偏右 / 偏上 / 图像顺时针
-handeye_yaw_deg: 0.0
+handeye_yaw_deg: -1.0
 handeye_pitch_deg: 0.0
 handeye_roll_deg: 0.0
 # 光心相对 pitch 轴垂足（两轴公垂线在 pitch 轴上的交点），mm，x 右 y 下 z 前
