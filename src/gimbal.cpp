@@ -5,6 +5,7 @@
 #include <array>
 #include <cerrno>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <stdexcept>
@@ -50,6 +51,8 @@ static_assert(sizeof(FrameToGimbal) == 29, "发送帧必须是 29 字节");
 
 constexpr char frame_head[] = "DX"; // 帧头，收发双向，只此一份
 constexpr size_t history_len = 32;  // 200Hz 下 160ms，远大于帧年龄
+// 弹速的物理下限，m/s。电控没接到裁判系统时会回 0，拿去做除零会算出 NaN 弹道
+constexpr float min_bullet_speed = 5.0f;
 
 // CRC16：查表右移，反射多项式 0x8408，初值 0xFFFF，无最终异或
 uint16_t crc16(const uint8_t *data, size_t len)
@@ -176,7 +179,9 @@ void Gimbal::read()
         pitch_ = frame.pitch;
         yaw_vel_ = -frame.yaw_vel;
         pitch_vel_ = frame.pitch_vel;
-        bullet_speed_ = frame.bullet_speed;
+        // 弹速异常（未接裁判系统时电控回 0）就沿用配置值，别把 0 传下去除零
+        if (std::isfinite(frame.bullet_speed) && frame.bullet_speed > min_bullet_speed)
+            bullet_speed_ = frame.bullet_speed;
 
         history_.push_back({stamp, yaw_, pitch_});
         if (history_.size() > history_len)

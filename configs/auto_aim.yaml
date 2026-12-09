@@ -12,7 +12,7 @@ image_flip: 180
 # ---- 检测 ----
 opencv_threads: 8           # OpenCV 全局线程数，本机扫出 8 最优（32→8 省 0.57ms/帧），换机要重扫
 enemy_color: "blue"         # red 或 blue
-detector: "model"           # model 走网络，classic 走下面那套灯条法
+detector: "classic"           # model 走网络，classic 走下面那套灯条法
 # 引擎与 GPU / CUDA / TRT 版本绑定，换机重生成：
 # trtexec --onnx=assets/yolo/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx \
 #   --saveEngine=assets/yolo/Infantry-v8n-fp16-20260726.engine
@@ -39,16 +39,11 @@ lightbar_length: 55
 lightbar_gap: 130
 armor_tilt_deg: 112 # 板面与地面的夹角，度；竖直板为 90，大于 90 表示上边缘后仰
 # 手眼：相机相对炮管的安装角，度；正为偏右 / 偏上 / 图像顺时针
-handeye_yaw_deg: -1.0
-handeye_pitch_deg: 0.0
-handeye_roll_deg: 0.0
-# 光心相对 pitch 轴垂足（两轴公垂线在 pitch 轴上的交点），mm，x 右 y 下 z 前
-# 该向量随俯仰转动，因为相机装在俯仰臂上；由 calibration/handeye_calib 标定
-handeye_offset_mm: [-54.12, 8.00, 157.00]
-# yaw 轴 → pitch 轴的公垂线偏置：公垂线同时垂直于两轴，所以只有零位 z 分量
-# x 的滑动与 handeye_offset 的 x 抵消；y 的滑动只是挪世界高度原点，固定为 0
-# 只转 yaw 时静止目标的世界 x/z 会画圆，圆半径 = |该向量|；全 0 表示按相交处理
-pitch_axis_offset_mm: [0.0, 0.0, 0.0]
+handeye_yaw_deg: 0.0014
+handeye_pitch_deg: -53.4515
+handeye_roll_deg: 4.4150
+handeye_offset_mm: [-82.605, 121.984, 111.634]
+pitch_axis_offset_mm: [0.0, 0.0, -228.080]
 
 # ---- 跟踪 ----
 armor_radius: 200.0               # 装甲板到旋转中心的水平距离，mm，板子尺寸固定所以写死
@@ -62,7 +57,7 @@ track_max_lost_ms: 120.0          # 连续丢失多久后放弃，ms
 
 # ---- 瞄准 ----
 # 丢失目标后原位停留 lost_hold_ms，再按 return_deg_per_s 缓慢归零
-lost_hold_ms: 3000.0
+lost_hold_ms: 0.0
 return_deg_per_s: 30.0
 latency_ms: 12.0            # 曝光中点到云台到位的延迟，ms，打运动靶标定
 
@@ -77,5 +72,5 @@ fire_max_dist_mm: 7000.0    # min_lightbar_area 对应 6.29m，留一点余量
 bullet_speed: 23.0 # 弹速，m/s，串口回传优先；本值只在收到第一帧之前生效
 gravity: 9.8 # 重力加速度，m/s²，解算下坠量用
 air_drag_k: 0.0 # 空气阻力系数，1/m，0 表示不算阻力；用 calibration/drag_fit 反解后填进来
-com_port: "" # 留空则不接串口，姿态固定为 0，纯离线调试
+com_port: "/dev/ttyACM0" # 留空则不接串口，姿态固定为 0，纯离线调试
 baud_rate: 115200

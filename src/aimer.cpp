@@ -13,6 +13,8 @@ constexpr double vel_step_s = 0.005; // 前馈中心差分的半步长，预瞄�
 // 二次阻力下飞完水平距离 d 的时间；k = 0 时退化成 d/v0，与不算阻力完全一致
 double flight_time(double k, double d, double v0)
 {
+    if (!(v0 > 0.0))
+        return 0.0; // 弹速还没从串口回来时除法会出 inf，一路传染成 NaN，这里先退化成不预瞄
     return k > 0.0 ? std::expm1(k * d) / (k * v0) : d / v0;
 }
 
