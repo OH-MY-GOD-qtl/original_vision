@@ -84,14 +84,15 @@ trtexec --onnx=assets/yolo/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx \
 
 ## 测试工具
 
-每个工具把流水线切在第 N 个模块，只读不发指令，按 q 退出：
+每个工具把流水线切在第 N 个模块，按 q 退出。除 `auto_aim_test` 外都只读不发指令；
+`auto_aim_test` 和 `apps/auto_aim` 一样正常下发 mode 0 / 1 / 2，可以直接拿去跟电控联调：
 
 ```bash
 ./build/camera_test configs/auto_aim.yaml   # 相机取流并显示
 ./build/detector_test configs/auto_aim.yaml # 检测框叠加到画面，打印 detect 耗时
 ./build/solver_test configs/auto_aim.yaml   # 距离 / 坐标 / 角度 / 重投影误差 + 噪声统计
 ./build/tracker_test configs/auto_aim.yaml  # 绿框检测 / 深绿框滤波 / 红框击打位置
-./build/auto_aim_test configs/auto_aim.yaml # 全链路画面，推 PlotJuggler
+./build/auto_aim_test configs/auto_aim.yaml # 全链路画面，推 PlotJuggler，下发指令
 ./build/aimer_test configs/auto_aim.yaml    # 开火门：miss / aim_ms / shoot 上屏，推 PlotJuggler
 ./build/calibration/timestamp_check configs/auto_aim.yaml # 时间戳链路自检
 ```
@@ -292,7 +293,7 @@ target.armor(t, i)
 - 第六个 `aimer_test` 专看开火门：`miss`（云台当前方向与指令的横向偏差）、`aim_s` 已持续时长、`shoot` 翻转，同时推 `fire/*` 到 PlotJuggler；`fire_miss_mm` 就按近 100 帧的中位数（稳态偏差）与最大值（对准瞬间的抖动）来定
 - 六个工具都开窗口，其中三个做估计量的诊断对照：`solver_test` 看解算（板面法线指向相机说明角点定义和顺序都对）、`tracker_test` 看几何估计（圆心、圆周、转速）、`auto_aim_test` 看指令与曲线
 - 剩下两个只看上游原始结果：`camera_test` 是取流，`detector_test` 是检测框与 `detect` 耗时
-- 测试工具全部只读；`auto_aim_test` 把即将发出的 29 字节帧折算成 `tx/*` 键推给 PlotJuggler，配合 `err/*` 可以直接看“指令减云台”还差多少
+- 测试工具里只有 `auto_aim_test` 会下发指令；它把即将发出的 29 字节帧折算成 `tx/*` 键推给 PlotJuggler，配合 `err/*` 可以直接看“指令减云台”还差多少
 - 画面配色统一语义：绿框本帧检测、深绿框滤波位置、红框红点击打位置；辅助图元（板面法线、估计圆周、圆心、上屏文字）与它们并列放在 `viz.hpp`，**`test/` 里不存在任何 `cv::Scalar(...)` 字面量**
 - **`calibration/` 不在此列**：标定工具画的是自己的提示（棋盘格、灯条矩形、滑动条预览），配色就地写字面量，不走 `viz.hpp`
 - 标定链同样按职责拆分：`timestamp_check` 看时间、`detector_tuning` 调检测、`capture` + `camera_calib` 标内参

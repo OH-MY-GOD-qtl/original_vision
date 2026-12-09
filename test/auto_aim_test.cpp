@@ -1,5 +1,5 @@
 // 真机全链路可视化：绿框检测 / 深绿框滤波后位置 / 红框红点击打位置
-// 同时把数据推到 PlotJuggler（UDP JSON），只算不发，按 q 退出
+// 同时把数据推到 PlotJuggler（UDP JSON），指令照常下发（同 apps/auto_aim），按 q 退出
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -77,6 +77,8 @@ int main(int, char *argv[])
         const auto tracked = tracker.track(armors, frame.timestamp);
         const auto command = aimer.aim(tracked, gimbal.bullet_speed(), gimbal.yaw(),
                                        gimbal.pitch(), frame.timestamp);
+
+        gimbal.send(command); // 先发再画：后面的上屏和图元耗时不进下发延迟
 
         const double gimbal_yaw = gimbal.yaw() * rad2deg;
         const double gimbal_pitch = gimbal.pitch() * rad2deg;
