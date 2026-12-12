@@ -126,12 +126,15 @@ Command Aimer::solve(const Target &target, double bullet_speed) const
     command.flight = flight;
     command.armor_yaw = target.armor_yaw(hit, plate); // 框的朝向按这块板画
 
-    // 前馈：光轴角速度，对预瞄点做中心差分；重力是常数偏置，不进导数
+    // 前馈：光轴角速度与角加速度，对预瞄点做中心差分；重力是常数偏置，不进导数
     // 不用帧间差分：换板时光轴瞬跳 3.33°，6ms 帧间隔会算出 550°/s 的假尖峰
     const Eigen::Vector2d back = angles_of(target.armor(hit - vel_step_s, plate));
+    const Eigen::Vector2d mid = angles_of(target.armor(hit, plate));
     const Eigen::Vector2d front = angles_of(target.armor(hit + vel_step_s, plate));
     command.yaw_vel = (front.x() - back.x()) / (2 * vel_step_s);
     command.pitch_vel = (front.y() - back.y()) / (2 * vel_step_s);
+    command.yaw_acc = (front.x() - 2 * mid.x() + back.x()) / (vel_step_s * vel_step_s);
+    command.pitch_acc = (front.y() - 2 * mid.y() + back.y()) / (vel_step_s * vel_step_s);
 
     return command;
 }

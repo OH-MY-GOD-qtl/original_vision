@@ -14,7 +14,7 @@ struct Command
     double miss = 0.0;      // 云台当前方向与指令的横向偏差，m，开火门的判据
     double aim_s = 0.0;     // 连续对准已持续多久，s
 
-    // 前馈：光轴角速度，二阶导暂未算
+    // 前馈：光轴角速度与角加速度
     double yaw_vel = 0.0;
     double yaw_acc = 0.0;
     double pitch_vel = 0.0;
