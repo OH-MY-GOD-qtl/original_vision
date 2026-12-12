@@ -11,35 +11,17 @@
 namespace
 {
 
-// PlotJuggler 用标准 JSON 解析，没有 NaN/Inf 字面量，snprintf 打出的 "nan" 会让整个
-// 数据报被拒收（日志里那句 Problem parsing the message），曲线就整段断掉。
-// 发包前把它们改写成 0：宁可某个点掉到 0，也不让整包作废。
+// PlotJuggler 用标准 JSON 解析，nan/inf 字面量会让整个数据报被拒收，曲线整段断掉，发包前改写成 0
 void scrub_nonfinite(std::string &json)
 {
-    static constexpr const char *bad[] = {"-nan", "nan", "-inf", "inf"};
-    static constexpr const char *good[] = {"-0.0", "0.0", "-0.0", "0.0"};
-
-    for (size_t i = 1; i < json.size();) // i 从 1 起：要看前一字节是不是冒号
+    for (const char *token : {"-nan", "nan", "-inf", "inf"})
     {
-        size_t len = 0;
-        const char *to = nullptr;
-        for (int k = 0; k < 4; ++k)
+        const size_t len = std::strlen(token);
+        for (size_t at = json.find(token); at != std::string::npos; at = json.find(token, at + 1))
         {
-            len = std::strlen(bad[k]);
-            if (json.compare(i, len, bad[k]) == 0)
-            {
-                to = good[k];
-                break;
-            }
+            if (at > 0 && json[at - 1] == ':') // 只改值，不动键名：值前面是冒号
+                json.replace(at, len, "0");
         }
-        // 只改值，不动键名：键名前面是引号，值前面是冒号
-        if (!to || json[i - 1] != ':')
-        {
-            ++i;
-            continue;
-        }
-        json.replace(i, len, to);
-        i += std::strlen(to);
     }
 }
 
