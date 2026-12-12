@@ -12,7 +12,7 @@ image_flip: 180
 # ---- 检测 ----
 opencv_threads: 8           # OpenCV 全局线程数，本机扫出 8 最优（32→8 省 0.57ms/帧），换机要重扫
 enemy_color: "blue"         # red 或 blue
-detector: "classic"           # model 走网络，classic 走下面那套灯条法
+detector: "model"           # model 走网络，classic 走下面那套灯条法
 # 引擎与 GPU / CUDA / TRT 版本绑定，换机重生成：
 # trtexec --onnx=assets/yolo/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx \
 #   --saveEngine=assets/yolo/Infantry-v8n-fp16-20260726.engine
@@ -39,11 +39,11 @@ lightbar_length: 55
 lightbar_gap: 130
 armor_tilt_deg: 112 # 板面与地面的夹角，度；竖直板为 90，大于 90 表示上边缘后仰
 # 手眼：相机相对炮管的安装角，度；正为偏右 / 偏上 / 图像顺时针
-handeye_yaw_deg: 0.0014
-handeye_pitch_deg: -53.4515
-handeye_roll_deg: 4.4150
-handeye_offset_mm: [-82.605, 121.984, 111.634]
-pitch_axis_offset_mm: [0.0, 0.0, -228.080]
+handeye_yaw_deg: 0.7730
+handeye_pitch_deg: 1.3430
+handeye_roll_deg: 2.6000
+handeye_offset_mm: [-88.184, -21.885, 194.566]
+pitch_axis_offset_mm: [0.0, 0.0, -207.320]
 
 # ---- 跟踪 ----
 armor_radius: 200.0               # 装甲板到旋转中心的水平距离，mm，板子尺寸固定所以写死
