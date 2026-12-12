@@ -95,8 +95,9 @@ int main(int, char *argv[])
 
             cv::putText(
                 frame.img,
-                cv::format("%.2fm  v=%.2f  w=%.2frad/s", tracked->armor(0.0).norm(),
-                           tracked->armor_velocity(0.0).norm(), tracked->omega),
+                cv::format("%.2fm  v=%.2f  w=%.2frad/s  a=%.1f", tracked->armor(0.0).norm(),
+                           tracked->armor_velocity(0.0).norm(), tracked->omega,
+                           tracked->acceleration.norm()),
                 ahead, cv::FONT_HERSHEY_SIMPLEX, 0.7, vision::color_text, 2);
         }
 

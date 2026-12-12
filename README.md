@@ -14,7 +14,7 @@
 | `Detector` | ✅ 已实现 | 图像 → 装甲板像素角点；`model` 走网络、`classic` 走传统色差法 |
 | `Yolo` | ✅ 已实现 | 装甲板四关键点网络（TensorRT），一次推理同时给出角点、兵种与颜色 |
 | `Solver` | ✅ 已实现 | 像素角点 → 世界系坐标（IPPE PnP + 手眼变换） |
-| `Tracker` | ✅ 已实现 | 多帧装甲板 → 唯一目标（8 维旋转卡尔曼：圆心 + 转角） |
+| `Tracker` | ✅ 已实现 | 多帧装甲板 → 唯一目标（10 维卡尔曼：圆心 + 速度 + 水平加速度 + 转角） |
 | `Aimer` | ✅ 已实现 | 预瞄点外推 + 重力补偿 + 端到端延迟补偿；开火门：光轴偏差折算成弹着点横向距离，连续达标才置 `shoot` |
 | `Gimbal` | ✅ 已实现 | 指令 ↔ 下位机串口（115200 8N1，CRC16） |
 
@@ -250,7 +250,8 @@ third_party/   海康 MVS SDK
 ### 跟踪建模：圆心 + 转角，而不是自由板
 
 - 装甲板固定在底盘四周的圆上，所以跟踪的是圆心与转角；半径取 `armor_radius`，板子尺寸固定所以写死，不参与估计
-- 状态 8 维 `[cx cy cz vx vy vz theta omega]`，`theta` 是装甲板在圆上的方位，也是板面朝向；观测是装甲板世界坐标（3）+ 板面角度（1），位置对转角有耦合，雅可比里 $\partial h/\partial\theta = r$
+- 状态 10 维 `[cx cy cz vx vy vz ax az theta omega]`：水平两轴用白噪声加加速度模型，竖直受地面约束不设加速度（否则只是给 pitch 添噪声）；`theta` 是装甲板在圆上的方位，也是板面朝向；观测是装甲板世界坐标（3）+ 板面角度（1），位置对转角有耦合，雅可比里 $\partial h/\partial\theta = r$
+- 加速度列在 H 里全零，靠多帧位置的二次曲率间接估计；`track_jerk_noise` 按 $2\sigma_a^2/\tau_c$ 取（$\sigma_a$ 是目标加速度幅度，$\tau_c$ 是机动相关时间）
 - 换板不是“丢目标重新跟”：相邻两块夹角 `360 / armor_count`，转角用 `remainder` 折到同一分支，看到另一块时先把转角对齐，位置和角度一起跳，转速不受影响
 - 预瞄沿圆周走 `target.armor(flight + latency, plate)`，自转目标的下一个击打点在圆上，而不是直线外推
 - 四块板都能取值，所以由 `Aimer` 选定打哪一块（见下面「瞄准」）
@@ -443,6 +444,7 @@ $C_d$**。好处是 `drag_fit` 与 `Aimer` 用同一个式子，3~7 m 上自洽�
 | `predict/dist` | 滤波后的距离，与 `target/dist` 对比可看出滤波效果 |
 | `predict/theta_deg` | 装甲板在圆上的方位角，换板时会跳 `360 / armor_count` |
 | `predict/omega_deg` | 估计的转速，度/秒 |
+| `predict/ax` `az` | 估计的圆心水平加速度，m/s²，调 `track_jerk_noise` 时看它 |
 | `tx/mode` | 即将发出的帧里的模式位：0 不控制 / 1 控制不开火 / 2 控制并开火 |
 | `tx/shoot` / `tx/is_empty` | 本地标记，**不再进帧**：shoot 来自开火门（经 `mode` 下发），is_empty = 目标丢失 |
 | `tx/yaw_deg` `tx/pitch_deg` `tx/dist` | 即将发出的目标绝对角与距离 |

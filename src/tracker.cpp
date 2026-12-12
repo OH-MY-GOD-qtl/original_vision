@@ -12,6 +12,7 @@ Tracker::Tracker(const std::string &config_path)
 {
     const YAML::Node yaml = YAML::LoadFile(config_path); // 缺少配置项或类型错误会抛异常
     process_noise_ = yaml["track_process_noise"].as<double>();
+    jerk_noise_ = yaml["track_jerk_noise"].as<double>();
     measure_noise_ = yaml["track_measure_noise"].as<double>();
     yaw_noise_ = yaml["track_yaw_noise"].as<double>();
     rotation_noise_ = yaml["track_rotation_noise"].as<double>();
@@ -26,9 +27,10 @@ Target Tracker::current() const
     Target target;
     target.center = x_.head<3>();
     target.velocity = x_.segment<3>(3);
+    target.acceleration = Eigen::Vector3d(x_(6), 0.0, x_(7)); // 竖直方向没有加速度状态
     target.radius = radius_;
-    target.theta = x_(6);
-    target.omega = x_(7);
+    target.theta = x_(8);
+    target.omega = x_(9);
     target.count = armor_count_;
     return target;
 }
@@ -50,10 +52,10 @@ std::optional<Target> Tracker::track(
             return std::nullopt;
 
         x_.setZero();
-        x_(6) = first->yaw;                                // 板面角度直接给出装甲板在圆上的方位
+        x_(8) = first->yaw;                                // 板面角度直接给出装甲板在圆上的方位
         x_.head<3>() = first->xyz - current().armor(0.0); // 圆心在板子身后一个半径
         P_.setZero();
-        P_.diagonal() << 1, 1, 1, 100, 100, 100, 0.1, 25; // 速度、转速都先不信
+        P_.diagonal() << 1, 1, 1, 100, 100, 100, 100, 100, 0.1, 25; // 速度、加速度、转速先不信
         last_ = t;
         last_seen_ = t;
         inited_ = true;
@@ -99,23 +101,47 @@ std::optional<Target> Tracker::track(
 
 void Tracker::predict(double dt)
 {
-    // 圆心等速，转角按角速度推进
+    // 圆心 x/z 匀加速、y 等速，转角按角速度推进
     Covariance F = Covariance::Identity();
     F.block<3, 3>(0, 3) = dt * Eigen::Matrix3d::Identity();
-    F(6, 7) = dt;
+    F(0, 6) = dt * dt / 2; // ax 进 cx
+    F(2, 7) = dt * dt / 2; // az 进 cz
+    F(3, 6) = dt;          // ax 进 vx
+    F(5, 7) = dt;          // az 进 vz
+    F(8, 9) = dt;          // ω 进 θ
 
-    // 圆心用白噪声加速度模型，转角用白噪声角加速度模型
-    const Eigen::Matrix3d I = Eigen::Matrix3d::Identity();
+    // x/z 用白噪声加加速度，y 用白噪声加速度，转角用白噪声角加速度
+    const double dt2 = dt * dt;
+    const double dt3 = dt2 * dt;
+    const double dt4 = dt3 * dt;
+    const double dt5 = dt4 * dt;
     Covariance Q = Covariance::Zero();
-    Q.block<3, 3>(0, 0) = dt * dt * dt * dt / 4 * I;
-    Q.block<3, 3>(0, 3) = dt * dt * dt / 2 * I;
-    Q.block<3, 3>(3, 0) = dt * dt * dt / 2 * I;
-    Q.block<3, 3>(3, 3) = dt * dt * I;
-    Q *= process_noise_;
-    Q(6, 6) = rotation_noise_ * dt * dt * dt / 3;
-    Q(6, 7) = rotation_noise_ * dt * dt / 2;
-    Q(7, 6) = rotation_noise_ * dt * dt / 2;
-    Q(7, 7) = rotation_noise_ * dt;
+    Q(0, 0) = jerk_noise_ * dt5 / 20;
+    Q(0, 3) = jerk_noise_ * dt4 / 8;
+    Q(0, 6) = jerk_noise_ * dt3 / 6;
+    Q(3, 0) = Q(0, 3);
+    Q(3, 3) = jerk_noise_ * dt3 / 3;
+    Q(3, 6) = jerk_noise_ * dt2 / 2;
+    Q(6, 0) = Q(0, 6);
+    Q(6, 3) = Q(3, 6);
+    Q(6, 6) = jerk_noise_ * dt;
+    Q(2, 2) = Q(0, 0); // z 轴与 x 轴同一块
+    Q(2, 5) = Q(0, 3);
+    Q(2, 7) = Q(0, 6);
+    Q(5, 2) = Q(3, 0);
+    Q(5, 5) = Q(3, 3);
+    Q(5, 7) = Q(3, 6);
+    Q(7, 2) = Q(6, 0);
+    Q(7, 5) = Q(6, 3);
+    Q(7, 7) = Q(6, 6);
+    Q(1, 1) = process_noise_ * dt3 / 3;
+    Q(1, 4) = process_noise_ * dt2 / 2;
+    Q(4, 1) = Q(1, 4);
+    Q(4, 4) = process_noise_ * dt;
+    Q(8, 8) = rotation_noise_ * dt3 / 3;
+    Q(8, 9) = rotation_noise_ * dt2 / 2;
+    Q(9, 8) = Q(8, 9);
+    Q(9, 9) = rotation_noise_ * dt;
 
     x_ = F * x_;
     P_ = F * P_ * F.transpose() + Q;
@@ -124,24 +150,24 @@ void Tracker::predict(double dt)
 void Tracker::update(const Armor &armor)
 {
     // 板面角度是 atan2 出来的，落在 ±π；状态里的转角一直在累加，先折到同一分支
-    double diff = std::remainder(armor.yaw - x_(6), 2 * pi);
+    double diff = std::remainder(armor.yaw - x_(8), 2 * pi);
     if (std::abs(diff) > plate_spacing(armor_count_) / 2)
     {
-        x_(6) += diff; // 换板：转角直接对齐新板，转速不受影响
+        x_(8) += diff; // 换板：转角直接对齐新板，转速不受影响
         diff = 0.0;    // 这一帧已经对齐，不再用它修正转角
     }
-    const double yaw = x_(6) + diff;
+    const double yaw = x_(8) + diff;
 
-    const double theta = x_(6);
+    const double theta = x_(8);
     const double s = std::sin(theta);
     const double c = std::cos(theta);
 
     // 观测是装甲板位置和板面角度，位置对转角有耦合
-    Eigen::Matrix<double, 4, 8> H = Eigen::Matrix<double, 4, 8>::Zero();
+    Eigen::Matrix<double, 4, 10> H = Eigen::Matrix<double, 4, 10>::Zero();
     H.block<3, 3>(0, 0) = Eigen::Matrix3d::Identity();
-    H(0, 6) = radius_ * c;
-    H(2, 6) = -radius_ * s;
-    H(3, 6) = 1.0;
+    H(0, 8) = radius_ * c;
+    H(2, 8) = -radius_ * s;
+    H(3, 8) = 1.0;
 
     Eigen::Matrix4d R = Eigen::Matrix4d::Zero();
     R.diagonal() << measure_noise_, measure_noise_, measure_noise_, yaw_noise_;
@@ -150,10 +176,10 @@ void Tracker::update(const Armor &armor)
     z << armor.xyz, yaw;
 
     Eigen::Vector4d h;
-    h << current().armor(0.0), x_(6);
+    h << current().armor(0.0), x_(8);
 
     const Eigen::Matrix4d S = H * P_ * H.transpose() + R;
-    const Eigen::Matrix<double, 8, 4> K = P_ * H.transpose() * S.inverse();
+    const Eigen::Matrix<double, 10, 4> K = P_ * H.transpose() * S.inverse();
 
     x_ += K * (z - h);
     P_ = (Covariance::Identity() - K * H) * P_;

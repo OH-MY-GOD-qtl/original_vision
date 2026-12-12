@@ -96,7 +96,7 @@ int main(int, char *argv[])
         const double time_s =
             std::chrono::duration<double>(frame.timestamp.time_since_epoch()).count();
 
-        char json[1024];
+        char json[1280];
         std::snprintf(
             json, sizeof json,
             "{\"timestamp\":%.6f,\"data\":{"
@@ -108,6 +108,7 @@ int main(int, char *argv[])
             "\"target/yaw_deg\":%.3f,\"target/pitch_deg\":%.3f,"
             "\"predict/dist\":%.4f,"
             "\"predict/theta_deg\":%.3f,\"predict/omega_deg\":%.3f,"
+            "\"predict/ax\":%.2f,\"predict/az\":%.2f,"
             "\"tx/mode\":%d,"
             "\"tx/yaw_deg\":%.3f,\"tx/pitch_deg\":%.3f,\"tx/dist\":%.4f,"
             "\"tx/yaw_vel_deg\":%.3f,\"tx/yaw_acc_deg\":%.3f,"
@@ -122,7 +123,9 @@ int main(int, char *argv[])
             measured ? measured->xyz.z() : 0.0, target_yaw, target_pitch,
             tracked ? tracked->armor(0.0).norm() : 0.0,
             tracked ? tracked->theta * rad2deg : 0.0,
-            tracked ? tracked->omega * rad2deg : 0.0, mode, cmd_yaw, cmd_pitch,
+            tracked ? tracked->omega * rad2deg : 0.0,
+            tracked ? tracked->acceleration.x() : 0.0, tracked ? tracked->acceleration.z() : 0.0,
+            mode, cmd_yaw, cmd_pitch,
             command.distance, cmd_yaw_vel, cmd_yaw_acc, cmd_pitch_vel, cmd_pitch_acc,
             command.shoot ? 1 : 0, command.is_empty ? 1 : 0, gimbal_yaw, gimbal_pitch,
             gimbal_yaw_vel, gimbal_pitch_vel, cmd_yaw - gimbal_yaw, cmd_pitch - gimbal_pitch,
