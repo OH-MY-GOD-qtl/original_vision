@@ -158,7 +158,7 @@ third_party/   海康 MVS SDK
 - 一个函数一条直线：早返回代替嵌套 `if`
 - 理想环境不加防御：不查返回码、不 `try`/`catch`、不 clamp、不缓存兜底（相机取帧超时除外，见「相机模块」）
 - 注释一行一条贴代码，不留多行注释块，也不写「1. 2. 3.」的分节注释
-- 体量有硬上限：单文件 ≤ 250 行、单函数 ≤ 80 行；生产模块现最大 234 / 69，
+- 体量有硬上限：单文件 ≤ 250 行、单函数 ≤ 80 行；生产模块现最大 240 / 69，
   `calibration/handeye_calib.cpp` 经用户同意不压文件长度（381 行），函数仍按 80 行拆
 
 **写之前三问**：只改 yaml 能解决吗？能塞进已有模块吗？删掉这段，命中会变差吗？——三个都答「不能 / 不会」，就别写。
@@ -255,7 +255,7 @@ third_party/   海康 MVS SDK
 - 换板不是“丢目标重新跟”：相邻两块夹角 `360 / armor_count`，转角用 `remainder` 折到同一分支，看到另一块时先把转角对齐，位置和角度一起跳，转速不受影响
 - 预瞄沿圆周走 `target.armor(flight + latency, plate)`，自转目标的下一个击打点在圆上，而不是直线外推
 - 四块板都能取值，所以由 `Aimer` 选定打哪一块（见下面「瞄准」）
-- 局限：关联是最近邻，没有距离门限，两台机器人同框时可能跳板
+- 关联是「环形门限 + 最近邻」：先按 `armor_radius ± armor_radius_tolerance` 筛掉不在本机圆上的板（另一台机器人的板挂在别的圆上），再取离预测点最近的，漏检一帧也不会跳过去
 
 预瞄点的计算就一行：
 
@@ -306,8 +306,7 @@ target.armor(t, i)
 - 最直白的直线代码，不为抽象而抽象；理想环境不加防御：SDK 返回码、空指针一律不兜底。唯一的例外是相机取帧超时 —— 1s 拿不到帧说明设备掉了，直接重连
 - 单位在边界处转换：配置尽量用工程单位（ms、mm、度、m/s），模块内部统一用秒、米、弧度
 - 注释一行一条贴代码，不留多行注释块；超过 100 列的行要收掉
-- 已闭环：取流 → 检测 → 解算 → 跟踪 → 弹道 → 开火门 → 串口收发
-- 未接：`yaw_acc` / `pitch_acc` 二阶前馈
+- 已闭环：取流 → 检测 → 解算 → 跟踪 → 弹道 → 开火门 → 串口收发；`yaw_acc` / `pitch_acc` 二阶前馈已接
 
 ## 坐标与角度约定
 
@@ -420,15 +419,15 @@ $C_d$**。好处是 `drag_fit` 与 `Aimer` 用同一个式子，3~7 m 上自洽�
   串口永远不会把视觉循环钉死
 - 带宽：电控 200 Hz × 28 B = 5.6 kB/s，115200 单方向上限 11.5 kB/s；物理上限约 410 Hz，
   再往上要把 `baud_rate` 抬到 230400 以上
-- 收发两个方向的 `yaw` 都指**相机光轴的世界航向**，大小 yaw 的分配由电控负责
+- 收发两个方向的 `yaw` 都指**相机光轴的世界航向**，大小 yaw 的分配由电控负责；视觉内部 yaw 向右为正、电控帧里向右为负，`Gimbal::read` / `send` 对 yaw（及 yaw_vel / yaw_acc）统一取反
 - `pitch` 向上为正，收发直传
-- 前馈两项（`yaw_vel` / `pitch_vel`）由 `Aimer` 按预瞄模型算出，二阶导仍填 0；目标丢失时强制清零，否则云台会按旧速度一直漂
+- 前馈两项（`yaw_vel` / `pitch_vel`）与二阶导（`yaw_acc` / `pitch_acc`）由 `Aimer` 按预瞄模型算出；目标丢失时四项全部强制清零，否则云台会按旧速度一直漂
 - **`com_port` 留空即离线模式**：不打开串口，`read()` 不更新姿态（yaw/pitch 恒为 0）、
   `send()` 直接丢弃指令。没接电控时也能跑 `detector_test` / `solver_test` / `tracker_test`
 
 ## 实时曲线
 
-`auto_aim_test` 把整条链路的量用 UDP JSON 推到 PlotJuggler，**只收不发，不会指挥云台**。
+`auto_aim_test` 把整条链路的量用 UDP JSON 推到 PlotJuggler，并且和 `apps/auto_aim` 一样下发指令（先发再画，上屏与推送耗时不进下发延迟）；只想看曲线不想动云台就把 `com_port` 留空跑离线模式。
 
 1. PlotJuggler 里选 **Streaming → UDP Server**，端口填 `9870`，格式选 **JSON**，点开始
 2. 另开终端跑 `./build/auto_aim_test configs/auto_aim.yaml`
@@ -450,7 +449,7 @@ $C_d$**。好处是 `drag_fit` 与 `Aimer` 用同一个式子，3~7 m 上自洽�
 | `tx/shoot` / `tx/is_empty` | 本地标记，**不再进帧**：shoot 来自开火门（经 `mode` 下发），is_empty = 目标丢失 |
 | `tx/yaw_deg` `tx/pitch_deg` `tx/dist` | 即将发出的目标绝对角与距离 |
 | `tx/yaw_vel_deg` `tx/pitch_vel_deg` | 指令角速度，度/秒 |
-| `tx/yaw_acc_deg` `tx/pitch_acc_deg` | 二阶导，度/秒²，目前恒 0 |
+| `tx/yaw_acc_deg` `tx/pitch_acc_deg` | 指令角加速度，度/秒² |
 | `gimbal/yaw_deg` `pitch_deg` | 云台当前姿态，度 |
 | `gimbal/yaw_vel_deg` `pitch_vel_deg` | 云台回传的角速度，度/秒 |
 | `err/yaw_deg` `pitch_deg` | 指令减云台，也就是云台还差多少，度 |
@@ -478,7 +477,7 @@ $C_d$**。好处是 `drag_fit` 与 `Aimer` 用同一个式子，3~7 m 上自洽�
 
 按顺序补齐：`latency_ms` 的 12.0 是估值，要打运动靶标定一次；`fire_miss_mm` / `fire_delay_ms` 也一样，先看真机 `err/*` 分布再收。
 
-速度前馈（`yaw_vel` / `pitch_vel`）已接，标定后再看是否需要二阶导。
+速度前馈与二阶前馈（`yaw_vel` / `pitch_vel`、`yaw_acc` / `pitch_acc`）已接，剩下的是现场标定。
 
 空气阻力：`air_drag_k` 已接进 `Aimer::solve`（默认 0），用 `drag_fit` 打靶反解后填进去即可。
 
