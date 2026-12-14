@@ -90,6 +90,8 @@ Command Aimer::aim(
     last_command_.aim_s = 0.0;
     last_command_.yaw_vel = 0.0;   // 没有目标就没有前馈，否则云台会按旧速度一直漂
     last_command_.pitch_vel = 0.0;
+    last_command_.yaw_acc = 0.0;   // 二阶导同理，别把上一帧带下去
+    last_command_.pitch_acc = 0.0;
 
     if (std::chrono::duration<double>(t - last_target_).count() < lost_hold_s_)
         return last_command_; // 停留期：保持原位
