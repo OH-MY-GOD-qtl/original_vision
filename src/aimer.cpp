@@ -129,15 +129,25 @@ Command Aimer::solve(const Target &target, double bullet_speed) const
     command.flight = flight;
     command.armor_yaw = target.armor_yaw(hit, plate); // 框的朝向按这块板画
 
-    // 前馈：光轴角速度与角加速度，对预瞄点做中心差分；重力是常数偏置，不进导数
+    // 前馈：光轴角速度与角加速度，对预瞄模型做中心差分
+    // 时间平移 s 重算预瞄和重力修正，否则距离变化时会漏掉下坠量的变化
     // 不用帧间差分：换板时光轴瞬跳 3.33°，6ms 帧间隔会算出 550°/s 的假尖峰
-    const Eigen::Vector2d back = angles_of(target.armor(hit - vel_step_s, plate));
-    const Eigen::Vector2d mid = angles_of(target.armor(hit, plate));
-    const Eigen::Vector2d front = angles_of(target.armor(hit + vel_step_s, plate));
+    const auto angles_at = [&](double s)
+    {
+        const double coarse_s =
+            flight_time(air_drag_k_, target.armor(s).norm(), bullet_speed);
+        const Eigen::Vector3d rough_s = target.armor(s + coarse_s + latency_s_);
+        const double flight_s = flight_time(air_drag_k_, rough_s.norm(), bullet_speed);
+        Eigen::Vector3d p = target.armor(s + flight_s + latency_s_, plate);
+        p.y() -= 0.5 * gravity_ * flight_s * flight_s;
+        return angles_of(p);
+    };
+    const Eigen::Vector2d back = angles_at(-vel_step_s);
+    const Eigen::Vector2d front = angles_at(vel_step_s);
     command.yaw_vel = (front.x() - back.x()) / (2 * vel_step_s);
     command.pitch_vel = (front.y() - back.y()) / (2 * vel_step_s);
-    command.yaw_acc = (front.x() - 2 * mid.x() + back.x()) / (vel_step_s * vel_step_s);
-    command.pitch_acc = (front.y() - 2 * mid.y() + back.y()) / (vel_step_s * vel_step_s);
+    command.yaw_acc = (front.x() - 2 * angles.x() + back.x()) / (vel_step_s * vel_step_s);
+    command.pitch_acc = (front.y() - 2 * angles.y() + back.y()) / (vel_step_s * vel_step_s);
 
     return command;
 }
