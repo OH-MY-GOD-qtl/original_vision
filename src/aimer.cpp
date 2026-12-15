@@ -49,7 +49,8 @@ Command Aimer::aim(
     const std::optional<Target> &target, double bullet_speed, double gimbal_yaw,
     double gimbal_pitch, std::chrono::steady_clock::time_point t)
 {
-    const double dt = std::chrono::duration<double>(t - last_call_).count();
+    // 首帧 last_call_ 还是 epoch，dt 取 0，否则归零步长会大到一步到位
+    const double dt = started_ ? std::chrono::duration<double>(t - last_call_).count() : 0.0;
     last_call_ = t;
 
     if (!started_) // 首帧把云台当前姿态当作原位，否则会直接下发 0,0 把云台拽走
