@@ -74,7 +74,7 @@ int main(int, char *argv[])
             const cv::Point2f center = vision::center_of(middle);
             cv::circle(frame.img, center, 3, vision::color_center, -1);
 
-            for (int i = 0; i < tracked->count; ++i) // 深绿：滤波后每块板的位置
+            for (int i = 0; i < vision::plate_count; ++i) // 深绿：滤波后每块板的位置
                 vision::draw_quad(
                     frame.img, solver.project(tracked->armor(0.0, i), tracked->armor_yaw(0.0, i)),
                     vision::color_tracked);

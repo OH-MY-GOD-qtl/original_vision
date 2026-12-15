@@ -135,7 +135,7 @@ vision-engineering-lessons.md  工程经验笔记
 - **解算**：模型点取灯条中轴线四端点（130×55mm，`armor_tilt_deg 112°`），`SOLVEPNP_IPPE` → 手眼 → `Ry(yaw)Rx(pitch)` 到世界系，两轴异面用 `pitch_axis_offset_mm`；解算失败 `Armor::solved=false` 不抛异常；`project()` 是逆变换只供可视化；`solver_test` 看重投影误差（<1px 干净，>3px 角点/模型有问题）与 100 帧均值±σ（供 `track_measure_noise` / `track_yaw_noise` 标定）
 - **模块边界**：一个模块一个静态库（target 名 = 文件名），构造函数只收 `config_path`；耦合只经共享类型头（`Frame` / `Armor` / `Target` / `Command` / `angle` / `viz`）；解算失败沿 `Armor::solved` 传递，丢失超时返回 `nullopt`；相机 SDK 头只在 `camera.cpp` 包含（句柄 `void*`）；只有 `apps/auto_aim` 与 `auto_aim_test` 调 `Gimbal::send`
 - **配置与算法**：`configs/auto_aim.yaml` 唯一数据源（曝光、检测、内参、手眼、跟踪、瞄准、串口），缺项或类型错误直接抛异常；`DetectorParams` 定义一次，生产链路与 `detector_tuning` 共用；检测四步公开只为调参；`center_of`、角度换算、`plate_spacing` 等重复实现收口到共享头
-- **跟踪**：10 维 EKF `[cx cy cz vx vy vz ax az θ ω]`，x/z 白噪声加加速度、y 白噪声加速度、θ 白噪声角加速度，观测 `[xyz, yaw]`；圆半径 `armor_radius=200mm` 写死；关联先过环形门限 `armor_radius_tolerance=150mm` 再取最近邻；换板用 `remainder` 对齐 θ、转速不变；丢失靠预测撑 `track_max_lost_ms=120`，超时重起步；预瞄沿圆周走 `target.armor(t, plate)`
+- **跟踪**：10 维 EKF `[cx cy cz vx vy vz ax az θ ω]`，x/z 白噪声加加速度、y 白噪声加速度、θ 白噪声角加速度，观测 `[xyz, yaw]`；圆半径 `armor_radius=200mm`、板数 4 块（90° 均布）写死；关联先过环形门限 `armor_radius_tolerance=150mm` 再取最近邻；换板用 `remainder` 对齐 θ、转速不变；丢失靠预测撑 `track_max_lost_ms=120`，超时重起步；预瞄沿圆周走 `target.armor(t, plate)`
 - **瞄准**：两段式预瞄使 `flight` 与距离自洽，预瞄时刻取 `flight + latency_ms`（曝光中点到云台到位含处理、串口、云台响应）；选板在弹着时刻做（板面法线 · 板指向相机最大，最差入射 46.7°，无需滞回）；重力 $\frac{1}{2}gt^2$ 最后减；`air_drag_k` 非 0 时用 $t=(e^{kd}-1)/(kv_0)$；`yaw_vel` / `pitch_vel` 与 `yaw_acc` / `pitch_acc` 对预瞄模型 5ms 中心差分（不用帧间差分，换板会出假尖峰）
 - **开火门**：在 `Aimer::aim` 里，`distance·tan(err)`（`atan2(|cross|, dot)`）连续 < `fire_miss_mm=60`、距离 500~7000mm、够 `fire_delay_ms=50` 才置 `shoot`；条件破了或丢目标立刻清零计时；换板 3.33° 跳变会自动关门；无目标先原位停留 `lost_hold_ms` 再按 `return_deg_per_s` 归零，两轴归零后 `mode=0` 交还电控
 - **通信**：收发定长帧 28/29 字节、帧头 `'DX'`、小端、CRC16（0x8408 / 0xFFFF）；非阻塞读写，`com_port` 留空即离线模式；详见 3.8
@@ -197,7 +197,7 @@ vision-engineering-lessons.md  工程经验笔记
 ## 4 未来优化方向
 
 - 现场标定：`latency_ms`（当前 12.0 是估值）、`fire_miss_mm` / `fire_delay_ms`、`track_measure_noise` / `track_yaw_noise`、`air_drag_k`（当前 0）
-- 整机建模：当前四块装甲板按同一水平面（同一半径、同一高度，仅按 `armor_count` 等角分布）建模；未考虑整机几何与高低板，后续需按整机模型适配不同高度/半径的装甲板
+- 整机建模：当前四块装甲板按同一水平面（同一半径、同一高度，90° 等角分布）建模；未考虑整机几何与高低板，后续需按整机模型适配不同高度/半径的装甲板
 - 自启动：还没有自启脚本与 `.desktop` 配置（可参考 sp_vision_25 的 `autostart.sh` + `screen` 方案）
 - 核实 `image_flip: 180` 与 `camera_matrix` 是否匹配
 - `Yolo` 的置信度与 `Armor::alive` 暂无消费者；模型路径没有重投影门

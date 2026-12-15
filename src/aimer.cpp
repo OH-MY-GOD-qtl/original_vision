@@ -146,7 +146,7 @@ int Aimer::best_plate(const Target &target, double t) const
     // 板面法线沿半径向外，与「板指向相机」最平行的那块最正对
     int best = 0;
     double best_face = -1.0;
-    for (int i = 0; i < target.count; ++i)
+    for (int i = 0; i < plate_count; ++i)
     {
         const double face =
             direction_of(target.armor_yaw(t, i), 0.0).dot(-target.armor(t, i).normalized());

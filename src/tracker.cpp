@@ -18,7 +18,6 @@ Tracker::Tracker(const std::string &config_path)
     rotation_noise_ = yaml["track_rotation_noise"].as<double>();
     radius_ = yaml["armor_radius"].as<double>() / 1000.0; // 配置写 mm，算的时候用 m
     radius_tolerance_ = yaml["armor_radius_tolerance"].as<double>() / 1000.0;
-    armor_count_ = yaml["armor_count"].as<int>();
     max_lost_s_ = yaml["track_max_lost_ms"].as<double>() / 1000.0;
 }
 
@@ -31,7 +30,6 @@ Target Tracker::current() const
     target.radius = radius_;
     target.theta = x_(8);
     target.omega = x_(9);
-    target.count = armor_count_;
     return target;
 }
 
@@ -151,7 +149,7 @@ void Tracker::update(const Armor &armor)
 {
     // 板面角度是 atan2 出来的，落在 ±π；状态里的转角一直在累加，先折到同一分支
     double diff = std::remainder(armor.yaw - x_(8), 2 * pi);
-    if (std::abs(diff) > plate_spacing(armor_count_) / 2)
+    if (std::abs(diff) > plate_spacing() / 2)
     {
         x_(8) += diff; // 换板：转角直接对齐新板，转速不受影响
         diff = 0.0;    // 这一帧已经对齐，不再用它修正转角
