@@ -3,6 +3,13 @@
     "C_Cpp.default.compilerPath": "/usr/bin/g++",
     "C_Cpp.default.cppStandard": "c++17",
     "C_Cpp.default.intelliSenseMode": "linux-gcc-arm64",
+    "C_Cpp.default.includePath": [
+        "${workspaceFolder}/include",
+        "${workspaceFolder}/build/ros2_install/dx_msgs/include/dx_msgs",
+        "/usr/include/eigen3",
+        "/usr/include/opencv4",
+        "/opt/ros/*/include/**"
+    ],
     "C_Cpp.errorSquiggles": "enabled",
     "cmake.configureOnOpen": false,
     "cmake.cmakePath": "/usr/bin/cmake"
