@@ -3,7 +3,7 @@
 #include <cstdio>
 #include <string>
 
-#include <opencv2/opencv.hpp>
+#include <opencv2/highgui.hpp>
 
 #include "camera.hpp"
 #include "detector.hpp"

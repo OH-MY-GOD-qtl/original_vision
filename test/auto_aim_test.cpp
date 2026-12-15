@@ -1,11 +1,12 @@
 // 真机全链路可视化：绿框检测 / 深绿框滤波后位置 / 红框红点击打位置
 // 同时把数据推到 PlotJuggler（UDP JSON），指令照常下发（同 apps/auto_aim），按 q 退出
 #include <chrono>
-#include <cmath>
 #include <cstdio>
 #include <string>
 
-#include <opencv2/opencv.hpp>
+#include <opencv2/core.hpp>
+#include <opencv2/highgui.hpp>
+#include <opencv2/imgproc.hpp>
 
 #include "aimer.hpp"
 #include "angle.hpp"
