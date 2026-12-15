@@ -43,6 +43,13 @@ bool is_convex_quad(const cv::Point2f *quad)
     return true;
 }
 
+// 初始化阶段用：CUDA 调用失败时抛出具体错误码含义
+void check_cuda(cudaError_t err, const char *what)
+{
+    if (err != cudaSuccess)
+        throw std::runtime_error(std::string(what) + " 失败: " + cudaGetErrorString(err));
+}
+
 } // namespace
 
 namespace vision
@@ -65,8 +72,14 @@ Yolo::Yolo(const std::string &config_path)
 
     static Logger logger;
     runtime_ = nvinfer1::createInferRuntime(logger);
+    if (!runtime_)
+        throw std::runtime_error("创建 TensorRT runtime 失败");
     engine_ = runtime_->deserializeCudaEngine(engine_data.data(), engine_data.size());
+    if (!engine_)
+        throw std::runtime_error("TensorRT 引擎反序列化失败（架构或版本不匹配）: " + model_path);
     context_ = engine_->createExecutionContext();
+    if (!context_)
+        throw std::runtime_error("创建 TensorRT 执行上下文失败");
 
     for (int i = 0; i < engine_->getNbIOTensors(); ++i) // 张量名不写死，按 I/O 模式认
     {
@@ -90,11 +103,11 @@ Yolo::Yolo(const std::string &config_path)
 
     const size_t in_bytes = size_t(input_w_) * input_h_ * 3 * sizeof(float);
     const size_t out_bytes = size_t(output_rows_) * output_cols_ * sizeof(float);
-    cudaMalloc(&device_in_, in_bytes);
-    cudaMalloc(&device_out_, out_bytes);
-    cudaMallocHost(reinterpret_cast<void **>(&host_in_), in_bytes);
-    cudaMallocHost(reinterpret_cast<void **>(&host_out_), out_bytes);
-    cudaStreamCreate(&stream_);
+    check_cuda(cudaMalloc(&device_in_, in_bytes), "cudaMalloc");
+    check_cuda(cudaMalloc(&device_out_, out_bytes), "cudaMalloc");
+    check_cuda(cudaMallocHost(reinterpret_cast<void **>(&host_in_), in_bytes), "cudaMallocHost");
+    check_cuda(cudaMallocHost(reinterpret_cast<void **>(&host_out_), out_bytes), "cudaMallocHost");
+    check_cuda(cudaStreamCreate(&stream_), "cudaStreamCreate");
     context_->setTensorAddress(input_name_.c_str(), device_in_);
     context_->setTensorAddress(output_name_.c_str(), device_out_);
 
