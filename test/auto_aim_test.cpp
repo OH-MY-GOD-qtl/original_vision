@@ -139,7 +139,7 @@ int main(int, char *argv[])
         }
 
         if (tracked) // 深绿：滤波后每块板的位置
-            for (int i = 0; i < vision::plate_count; ++i)
+            for (int i = 0; i < vision::Target::armor_count; ++i)
                 vision::draw_quad(
                     frame.img, solver.project(tracked->armor(0.0, i), tracked->armor_yaw(0.0, i)),
                     vision::color_tracked);

@@ -9,12 +9,11 @@
 namespace vision
 {
 
-// 每台车固定 4 块装甲板，沿圆周 90° 均布
-constexpr int plate_count = 4;
-
 // 跟踪结果：目标绕竖直轴旋转，装甲板绕中心做圆周运动，全为世界系
 struct Target
 {
+    static constexpr int armor_count = 4; // 每台车固定 4 块装甲板，沿圆周 90° 均布
+
     Eigen::Vector3d center = Eigen::Vector3d::Zero();       // 旋转中心
     Eigen::Vector3d velocity = Eigen::Vector3d::Zero();     // 中心速度
     Eigen::Vector3d acceleration = Eigen::Vector3d::Zero(); // 中心加速度，世界系
@@ -29,7 +28,7 @@ struct Target
 };
 
 // 相邻两块板的夹角，rad
-inline double plate_spacing() { return 2 * pi / plate_count; }
+inline double plate_spacing() { return 2 * pi / Target::armor_count; }
 
 inline double Target::armor_yaw(double t, int i) const
 {
