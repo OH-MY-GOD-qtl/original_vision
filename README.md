@@ -42,7 +42,7 @@ Camera ──Frame{img, t}──► Detector ──Armor──► Solver ──�
 
 - 开发机：Windows + WSL，CUDA 13.3 / TensorRT 11.2.1，RTX 5060 Laptop
 - 部署机：Jetson Orin（JetPack），CUDA 12.6 / TensorRT 10.3 / aarch64，`trtexec` 在 `/usr/src/tensorrt/bin/`（不在 `PATH`）
-- 相机：海康 MV-CS016-10UC，USB3，1440×1080，BayerRG8；`image_flip: 180` 支持倒装；另有 D435 彩色相机（`camera2`，默认彩色档 640×480 RGB8@30，转 BGR 输出，分辨率/帧率不配，曝光走 YAML）
+- 相机：海康 MV-CS016-10UC，USB3，1440×1080，BayerRG8；`image_flip: 180` 支持倒装；另有 D435 彩色相机（`camera2`，640×480 BGR8@60，曝光走 YAML）
 - 依赖：C++17、CMake ≥ 3.16、OpenCV 4.x、Eigen3、yaml-cpp；模型检测需要 `libnvinfer` 与 `libcudart`
 - 海康 MVS SDK 4.9.0.3 与 RealSense SDK 2.59.2 的 amd64 / arm64 两套放在 `third_party/camera_sdk/`，CMake 按架构自动选
 
@@ -154,7 +154,7 @@ vision-engineering-lessons.md  工程经验笔记
 - 先 `memcpy` 进 `bayer_`（0.25ms）→ `FreeImageBuffer` → `cvtColor`：Orin 上 Bayer→RGB 长尾 9~13ms，占着 SDK 缓冲会丢帧
 - `~Camera` 只 close 自己句柄，不调 `MV_CC_Finalize()`（会拆掉同进程其它实例）
 - `timestamp_check` 看帧间隔、到手延迟与时钟漂移；帧间隔 12.094 / 24.188ms（6.047ms 整数倍）才是真丢帧
-- `Camera2`（D435 彩色）：`enable_stream(RS2_STREAM_COLOR)` 不配分辨率/帧率，走 SDK 默认档 640×480 RGB8@30；读帧 `cvtColor(RGB2BGR)` 输出与 `Camera` 同序的 BGR 图
+- `Camera2`（D435 彩色）：彩色流默认档只有 30fps，显式开 640×480 BGR8@60 直出（与 `Camera` 输出同序，免转码）
 - D435 曝光 `d435_exposure_ms`：0 自动、>0 手动，代码里乘 10（SDK 单位 0.1ms）；开流后显式重设全局时间/白平衡/自动曝光（设备选项跨进程保留），手动曝光超过帧周期实际会掉帧
 - D435 时间戳：global 域 `get_timestamp()`（读出开始，主机系统时钟 ms）减 `FRAME_TIMESTAMP - SENSOR_TIMESTAMP` 得曝光中点，构造时记系统时钟↔steady_clock 零点差
 
