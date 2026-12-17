@@ -41,9 +41,9 @@ Camera ──Frame{img, t}──► Detector ──Armor──► Solver ──�
 
 - 开发机：Windows + WSL，CUDA 13.3 / TensorRT 11.2.1，RTX 5060 Laptop
 - 部署机：Jetson Orin（JetPack），CUDA 12.6 / TensorRT 10.3 / aarch64，`trtexec` 在 `/usr/src/tensorrt/bin/`（不在 `PATH`）
-- 相机：海康 MV-CS016-10UC，USB3，1440×1080，BayerRG8；`image_flip: 180` 支持倒装
+- 相机：海康 MV-CS016-10UC，USB3，1440×1080，BayerRG8；`image_flip: 180` 支持倒装；另有 D435 彩色相机（`camera2`，640×480 BGR8，不设帧率取最高档 60fps，分辨率/曝光走 YAML）
 - 依赖：C++17、CMake ≥ 3.16、OpenCV 4.x、Eigen3、yaml-cpp；模型检测需要 `libnvinfer` 与 `libcudart`
-- 海康 MVS SDK 4.9.0.3 的 amd64 / arm64 两套放在 `third_party/camera_sdk/`，CMake 按架构自动选
+- 海康 MVS SDK 4.9.0.3 与 RealSense SDK 2.59.2 的 amd64 / arm64 两套放在 `third_party/camera_sdk/`，CMake 按架构自动选
 
 ### 3.2 环境安装与编译
 
@@ -55,6 +55,7 @@ sudo apt install -y git g++ cmake libopencv-dev libeigen3-dev libyaml-cpp-dev
 
 - CUDA + TensorRT：开发机按 NVIDIA 官方装 CUDA Toolkit 13.x 与 TensorRT 11.x（提供 `NvInfer.h`、`libnvinfer`、`libcudart` 和 `trtexec`）；Jetson Orin 用 JetPack 自带的 CUDA 12.6 + TensorRT 10.3
 - 海康 MVS SDK 4.9.0.3 已放在 `third_party/camera_sdk/hikrobot`（amd64 / arm64 两套），不用另外安装
+- RealSense SDK 2.59.2 已放在 `third_party/camera_sdk/realsense`（amd64 / arm64 两套），不用另外安装；非 root 访问 D435 需把 `third_party/camera_sdk/realsense/udev/*.rules` 拷到 `/lib/udev/rules.d/`
 - 串口访问：当前用户加入 `dialout` 组（`sudo usermod -aG dialout $USER`，重新登录生效）
 - 辅助工具：PlotJuggler（实时曲线，UDP 9870），远程桌面可选
 
@@ -122,7 +123,7 @@ configs/       auto_aim.yaml 总配置、calibration.yaml 棋盘格几何
 include/       模块头与共享类型头
 src/           实现，与 include 同名
 test/          六个观察窗
-third_party/   海康 MVS SDK
+third_party/   海康 MVS SDK、RealSense SDK
 vision-engineering-lessons.md  工程经验笔记
 ```
 
