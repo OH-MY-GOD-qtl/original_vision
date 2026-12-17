@@ -20,6 +20,7 @@ else()
 endif()
 
 set(SDK ${CMAKE_SOURCE_DIR}/third_party/camera_sdk/hikrobot)
+set(REALSENSE_SDK ${CMAKE_SOURCE_DIR}/third_party/camera_sdk/realsense)
 
 # 导入 SDK：用绝对路径直接链，-l 依赖的库目录不会从静态库传播出去
 add_library(MvCameraControl SHARED IMPORTED)
@@ -27,10 +28,21 @@ set_target_properties(MvCameraControl PROPERTIES
   IMPORTED_LOCATION ${SDK}/lib/${SDK_ARCH}/libMvCameraControl.so
   INTERFACE_INCLUDE_DIRECTORIES ${SDK}/include)
 
+# RealSense SDK 同理，按架构选官方 2.59.2 运行库
+add_library(realsense2 SHARED IMPORTED)
+set_target_properties(realsense2 PROPERTIES
+  IMPORTED_LOCATION ${REALSENSE_SDK}/lib/${SDK_ARCH}/librealsense2.so
+  INTERFACE_INCLUDE_DIRECTORIES ${REALSENSE_SDK}/include)
+
 # 相机模块：SDK 头与库只出现在它的实现里，调用方只需要 include/
 add_library(camera STATIC src/camera.cpp)
 target_include_directories(camera PUBLIC ${CMAKE_SOURCE_DIR}/include ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(camera PUBLIC ${OpenCV_LIBS} PRIVATE MvCameraControl yaml-cpp)
+
+# D435 彩色相机：RealSense SDK 头与库只出现在它的实现里
+add_library(camera2 STATIC src/camera2.cpp)
+target_include_directories(camera2 PUBLIC ${CMAKE_SOURCE_DIR}/include ${OpenCV_INCLUDE_DIRS})
+target_link_libraries(camera2 PUBLIC ${OpenCV_LIBS} PRIVATE realsense2 yaml-cpp)
 
 # 视觉模块：一个文件一个模块，target 名与文件名一致
 set(MODULES detector solver tracker aimer gimbal)
@@ -55,6 +67,10 @@ target_include_directories(plotter PUBLIC ${CMAKE_SOURCE_DIR}/include)
 add_executable(camera_test test/camera_test.cpp)
 target_link_libraries(camera_test PRIVATE camera)
 set_target_properties(camera_test PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARCH}")
+
+add_executable(camera2_test test/camera2_test.cpp)
+target_link_libraries(camera2_test PRIVATE camera2)
+set_target_properties(camera2_test PROPERTIES BUILD_RPATH "${REALSENSE_SDK}/lib/${SDK_ARCH}")
 
 add_executable(detector_test test/detector_test.cpp)
 target_link_libraries(detector_test PRIVATE camera detector)
