@@ -76,6 +76,10 @@ add_executable(detector_test test/detector_test.cpp)
 target_link_libraries(detector_test PRIVATE camera detector)
 set_target_properties(detector_test PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARCH}")
 
+add_executable(detector2_test test/detector2_test.cpp)
+target_link_libraries(detector2_test PRIVATE camera2 detector)
+set_target_properties(detector2_test PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARCH}")
+
 add_executable(solver_test test/solver_test.cpp)
 target_link_libraries(solver_test PRIVATE camera detector solver)
 set_target_properties(solver_test PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARCH}")
