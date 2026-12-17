@@ -114,7 +114,7 @@ trtexec --onnx=assets/yolo/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx \
 ./build/calibration/handeye_calib configs/auto_aim.yaml configs/calibration.yaml
 ```
 
-相机是独占的，同时开两个会崩在 `cvtColor` 的 `!_src.empty()`。
+相机是独占的，同一台相机不能同时被两个进程/实例打开（后者会打开失败）。
 
 ### 3.4 文件结构
 
@@ -132,7 +132,7 @@ vision-engineering-lessons.md  工程经验笔记
 
 ### 3.5 设计要点
 
-- **风格**：简单性四级（目标 → 架构 → 设计 → 实现）；单文件 ≤250 行、单函数 ≤80 行；可调参数只进 YAML
+- **风格**：简单性四级（目标 → 架构 → 设计 → 实现）；单文件 ≤250 行、单函数 ≤80 行（相机模块除外）；可调参数只进 YAML
 - **时间基准**：`Frame` 绑定图像与曝光中点，`t` 从相机一路传到 `Tracker::track` 与 `Aimer::aim`，不调 `now()`；设备戳单位 10ns、标曝光开始，帧间隔恒 6.047ms（165.37fps）；构造时预热 100 帧取最小 lag 当基准，不加传输延迟标定（与曝光时长恒等抵消）；`timestamp_check` 自检
 - **坐标与角度**：云台/相机系 x 右、y 下、z 前；`yaw = atan2(x, z)` 正右，`pitch = -asin(y / ‖p‖)` 正上；`R_gimbal2world = Ry(yaw)Rx(pitch)`；`direction_of` / `angles_of` / `plate_rotation` 是唯一换算入口；解算结果直接存世界系，`Armor::yaw` 是板面法线的世界系偏航角
 - **检测**：`detector: model|classic` 二选一，两条都输出 `std::vector<Armor>`。`model` 走 `Yolo`：等比缩放 480×640（1440×1080 整除无 pad）、页锁定 NCHW；`21×6300` 解出四角点/9 类兵种/4 色，角点越界与凸四边形检查，`output_rows != 21` 构造期抛异常，白板直接返回（不做历史过滤）；`classic` 走色差阈值 → 闭运算 → 灯条筛选 → 贪心配对（得分 = 高度差 + 倾角差 + 上下错位，不含 `gap/h`），`min_armor_ratio 1.5` / `max_armor_ratio 3.5` 挡方框与跨车误配，中间图复用 `mutable` 成员缓冲，`opencv_threads` 走 YAML
@@ -150,7 +150,9 @@ vision-engineering-lessons.md  工程经验笔记
 
 - 像素格式固定 `BayerRG8`，用 `COLOR_BayerRG2RGB`（本机相位与 OpenCV 命名相反，换 `BayerRG2BGR` 红蓝互换）
 - `image_flip: 180` 取流后转 180°（在转码之后翻，不能翻 `bayer_`），下游按正装处理，约 1ms/帧
-- `read()` 1s 取不到帧当掉线：close 后每 100ms 重试 open，重下发曝光/增益并重跑 100 帧预热对时；代价是偶发 1s 卡顿也会触发重连，重连后约 0.6s 才有图
+- 首次打开失败直接抛异常；运行时单次取帧超时 500ms，无数据/超时/残帧/像素格式不符立即在原管线重试一次，仍失败或设备掉线、USB 读写错误时，`read()` 释放旧句柄，每 100ms 按首次序列号重试打开（只认原相机），重下发曝光/增益并重跑 100 帧预热对时；参数不支持等不可重试错误直接抛给调用方
+- 曝光时长每次开流后从设备读回 `ExposureTime`（不是配置值），曝光中点用读回值算
+- 用 `camera_test` 验证重连：画面正常后拔下海康相机，看到“正在重连”再插回同一台，确认出现“已恢复取流”、画面继续刷新且帧率恢复；等待重连时预览线程无法处理 `q`，可用 `Ctrl+C` 退出
 - 先 `memcpy` 进 `bayer_`（0.25ms）→ `FreeImageBuffer` → `cvtColor`：Orin 上 Bayer→RGB 长尾 9~13ms，占着 SDK 缓冲会丢帧
 - `~Camera` 只 close 自己句柄，不调 `MV_CC_Finalize()`（会拆掉同进程其它实例）
 - `timestamp_check` 看帧间隔、到手延迟与时钟漂移；帧间隔 12.094 / 24.188ms（6.047ms 整数倍）才是真丢帧

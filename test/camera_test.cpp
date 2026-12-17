@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <exception>
 #include <string>
 
 #include <opencv2/core.hpp>
@@ -21,8 +22,14 @@ struct Viewer
     }
 };
 
-int main(int, char *argv[])
+int main(int argc, char *argv[])
+try
 {
+    if (argc != 2)
+    {
+        std::fprintf(stderr, "用法：%s <配置文件>\n", argv[0]);
+        return 1;
+    }
     const std::string config_path = argv[1];
 
     vision::Camera camera(config_path); // 构造即打开并开始取流
@@ -48,4 +55,9 @@ int main(int, char *argv[])
     }
 
     return 0;
+}
+catch (const std::exception &e)
+{
+    std::fprintf(stderr, "[Camera] %s\n", e.what());
+    return 1;
 }

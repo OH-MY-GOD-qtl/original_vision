@@ -30,7 +30,7 @@ class Camera2
     struct Stream;
     std::unique_ptr<Stream> stream_; // 管线和帧队列一起重建，SDK 头不进本头
     std::string serial_;             // 重连只找首次打开的那台相机
-    double exposure_ms_ = 0.0;
+    double exposure_ms_ = 0.0;       // 0 自动，>0 手动，ms
     std::chrono::nanoseconds epoch_offset_{}; // 系统时钟零点到 steady_clock 的差
 };
 
