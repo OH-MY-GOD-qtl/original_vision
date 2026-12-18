@@ -9,6 +9,7 @@ namespace vision
 
 // 画面配色：绿检出 / 深绿滤波后 / 红击打位置
 inline const cv::Scalar color_detected(0, 255, 0);
+inline const cv::Scalar color_rejected(0, 165, 255);
 inline const cv::Scalar color_tracked(0, 128, 0);
 inline const cv::Scalar color_hit(0, 0, 255);
 

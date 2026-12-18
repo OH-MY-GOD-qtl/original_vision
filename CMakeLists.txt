@@ -85,7 +85,7 @@ target_link_libraries(detector2_test PRIVATE camera2 detector)
 set_target_properties(detector2_test PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARCH}")
 
 add_executable(solver_test test/solver_test.cpp)
-target_link_libraries(solver_test PRIVATE camera detector solver)
+target_link_libraries(solver_test PRIVATE camera detector solver gimbal)
 set_target_properties(solver_test PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARCH}")
 
 # 真机跟踪可视化
@@ -105,3 +105,11 @@ set_target_properties(aimer_test PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARCH}"
 
 add_subdirectory(calibration)
 add_subdirectory(apps)
+
+# 离线回归，不需要相机与串口
+include(CTest)
+if(BUILD_TESTING)
+  add_executable(geometry_test test/geometry_test.cpp)
+  target_link_libraries(geometry_test PRIVATE detector solver tracker)
+  add_test(NAME geometry COMMAND geometry_test ${CMAKE_SOURCE_DIR}/configs/auto_aim.yaml)
+endif()
