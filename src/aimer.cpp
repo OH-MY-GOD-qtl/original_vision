@@ -10,7 +10,7 @@ namespace
 
 constexpr double vel_step_s = 0.005; // 前馈中心差分的半步长，预瞄模型是解析的，5ms 已足够准
 
-// 二次阻力下飞完水平距离 d 的时间；k = 0 时退化成 d/v0，与不算阻力完全一致
+// 二次阻力下飞完距离 d 的时间；k = 0 时退化成 d/v0，与不算阻力完全一致
 double flight_time(double k, double d, double v0)
 {
     return k > 0.0 ? std::expm1(k * d) / (k * v0) : d / v0;
@@ -109,17 +109,15 @@ Command Aimer::aim(
 
 Command Aimer::solve(const Target &target, double bullet_speed) const
 {
-    // 预瞄点越远飞行时间越长，时间越长预瞄点又越远，先粗算一轮再修正
+    // 先粗算飞行时间，按弹着时刻选正对相机的那块板
     const double now_range = target.armor(0.0).norm();
     const double coarse = flight_time(air_drag_k_, now_range, bullet_speed);
     const Eigen::Vector3d rough = target.armor(coarse + latency_s_);
-    const double flight = flight_time(air_drag_k_, rough.norm(), bullet_speed);
+    const double rough_flight = flight_time(air_drag_k_, rough.norm(), bullet_speed);
+    const int plate = best_plate(target, rough_flight + latency_s_);
 
-    // 曝光中点到云台到位还要 latency_s_，那时板子已经又走了一段，一起算进预瞄
-    const double hit = flight + latency_s_;
-    const int plate = best_plate(target, hit); // 弹丸到达时正对相机的那块，不是当前锁定的那块
-    Eigen::Vector3d aim = target.armor(hit, plate);
-    aim.y() -= 0.5 * gravity_ * flight * flight; // 重力下坠，y 朝下所以减 y 等于抬高
+    double flight;
+    const Eigen::Vector3d aim = ballistic_aim(target, bullet_speed, 0.0, plate, flight);
 
     const Eigen::Vector2d angles = angles_of(aim);
     Command command;
@@ -127,20 +125,15 @@ Command Aimer::solve(const Target &target, double bullet_speed) const
     command.pitch = angles.y(); // 正为向上
     command.distance = aim.norm();
     command.flight = flight;
-    command.armor_yaw = target.armor_yaw(hit, plate); // 框的朝向按这块板画
+    command.armor_yaw = target.armor_yaw(flight + latency_s_, plate); // 框的朝向按这块板画
 
     // 前馈：光轴角速度与角加速度，对预瞄模型做中心差分
     // 时间平移 s 重算预瞄和重力修正，否则距离变化时会漏掉下坠量的变化
     // 不用帧间差分：换板时光轴瞬跳 3.33°，6ms 帧间隔会算出 550°/s 的假尖峰
     const auto angles_at = [&](double s)
     {
-        const double coarse_s =
-            flight_time(air_drag_k_, target.armor(s).norm(), bullet_speed);
-        const Eigen::Vector3d rough_s = target.armor(s + coarse_s + latency_s_);
-        const double flight_s = flight_time(air_drag_k_, rough_s.norm(), bullet_speed);
-        Eigen::Vector3d p = target.armor(s + flight_s + latency_s_, plate);
-        p.y() -= 0.5 * gravity_ * flight_s * flight_s;
-        return angles_of(p);
+        double shifted_flight;
+        return angles_of(ballistic_aim(target, bullet_speed, s, plate, shifted_flight));
     };
     const Eigen::Vector2d back = angles_at(-vel_step_s);
     const Eigen::Vector2d front = angles_at(vel_step_s);
@@ -150,6 +143,30 @@ Command Aimer::solve(const Target &target, double bullet_speed) const
     command.pitch_acc = (front.y() - 2 * angles.y() + back.y()) / (vel_step_s * vel_step_s);
 
     return command;
+}
+
+Eigen::Vector3d Aimer::ballistic_aim(
+    const Target &target, double bullet_speed, double s, int plate, double &flight) const
+{
+    // 两段式初值：先按当前位置估飞行时间，再前推目标重算
+    const double coarse = flight_time(air_drag_k_, target.armor(s, plate).norm(), bullet_speed);
+    const Eigen::Vector3d rough = target.armor(s + coarse + latency_s_, plate);
+    flight = flight_time(air_drag_k_, rough.norm(), bullet_speed);
+
+    // 重力抬高瞄准点后倾斜弹道变长，flight 用抬高后的距离重算到自洽
+    const auto aim_at = [&](double f)
+    {
+        Eigen::Vector3d p = target.armor(s + f + latency_s_, plate);
+        p.y() -= 0.5 * gravity_ * f * f; // 重力下坠，y 朝下所以减 y 等于抬高
+        return p;
+    };
+    Eigen::Vector3d aim = aim_at(flight);
+    for (int i = 0; i < 5; ++i)
+    {
+        flight = flight_time(air_drag_k_, aim.norm(), bullet_speed);
+        aim = aim_at(flight);
+    }
+    return aim;
 }
 
 int Aimer::best_plate(const Target &target, double t) const

@@ -4,6 +4,8 @@
 #include <optional>
 #include <string>
 
+#include <Eigen/Core>
+
 #include "command.hpp"
 #include "target.hpp"
 
@@ -22,6 +24,9 @@ class Aimer
 
   private:
     Command solve(const Target &target, double bullet_speed) const;
+    // 预瞄点与重力修正自洽，flight 返回收敛后的飞行时间，s 为目标模型时间平移
+    Eigen::Vector3d ballistic_aim(
+        const Target &target, double bullet_speed, double s, int plate, double &flight) const;
     int best_plate(const Target &target, double t) const; // t 时刻最正面朝向相机的板
 
     double gravity_;          // 重力加速度，m/s²，方向竖直向下
