@@ -32,6 +32,8 @@ max_tilt_diff_deg: 10.0     # 两灯条倾角差 上限，度
 max_center_offset: 1.0      # 中心上下偏移/灯条高 上限
 min_armor_ratio: 1.5        # 两灯条间距/灯条高 下限
 max_armor_ratio: 3.5        # 两灯条间距/灯条高 上限
+refine_radius_px: 2         # 灯条边缘两侧的采样半径，0 关闭灰度精修
+refine_min_contrast: 25     # 内外灰度差不足时保留原始端点
 
 # ---- 解算 ----
 # 内参来自 camera_calib，17 张，平均重投影误差 0.157 px

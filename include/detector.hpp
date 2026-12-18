@@ -27,6 +27,8 @@ struct DetectorParams
     double max_center_offset;  // 中心上下偏移/灯条高 上限
     double min_armor_ratio;    // 两灯条间距/灯条高 下限
     double max_armor_ratio;    // 两灯条间距/灯条高 上限
+    int refine_radius_px;      // 原始灰度图上的边缘搜索半径，0 关闭
+    double refine_min_contrast; // 边缘内外灰度差下限
 };
 
 // 检测：图像 → 装甲板像素角点，不做坐标解算
@@ -41,16 +43,21 @@ class Detector
 
     std::vector<Armor> detect(const cv::Mat &img); // 非 const：推理会写内部缓冲
 
-    // 拆开的三步，调参工具要单独看中间结果；返回的是副本，可以跨帧留着
+    // 拆开的四步，调参工具要单独看中间结果；返回的是副本，可以跨帧留着
     cv::Mat lightbar_mask(const cv::Mat &img) const;                         // 颜色 + 亮度 → 二值图
     cv::Mat close(const cv::Mat &mask) const;                                // 闭运算，点阵屏连成一片
     std::vector<cv::RotatedRect> find_lightbars(const cv::Mat &mask) const;  // 连通域 → 旋转矩形
-    std::vector<Armor> pair(const std::vector<cv::RotatedRect> &bars) const; // 左右灯条 → 装甲板
+    // 传入同帧灰度图时，配对后精修两条灯条。仅传几何数据时保留粗角点
+    std::vector<Armor> pair(const std::vector<cv::RotatedRect> &bars,
+                            const cv::Mat &gray = {}) const;
 
   private:
     // 真正干活的版本，结果写进下面那几个缓冲，返回引用；只在类内部用，不得拿出去留存
     const cv::Mat &mask_into(const cv::Mat &img) const;
     const cv::Mat &close_into(const cv::Mat &mask) const;
+
+    bool refine_bar(const cv::Mat &gray, const cv::RotatedRect &bar,
+                    cv::Point2f &top, cv::Point2f &bottom) const;
 
     DetectorParams params_;
     cv::Mat kernel_; // 形态学核，由 morph_size 构造

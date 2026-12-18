@@ -44,13 +44,16 @@ add_library(camera2 STATIC src/camera2.cpp)
 target_include_directories(camera2 PUBLIC ${CMAKE_SOURCE_DIR}/include ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(camera2 PUBLIC ${OpenCV_LIBS} PRIVATE realsense2 yaml-cpp)
 
-# 视觉模块：一个文件一个模块，target 名与文件名一致
+# 视觉模块：一个模块一个静态库，target 名与模块名一致
 set(MODULES detector solver tracker aimer gimbal)
 foreach(module ${MODULES})
   add_library(${module} STATIC src/${module}.cpp)
   target_include_directories(${module} PUBLIC ${CMAKE_SOURCE_DIR}/include ${OpenCV_INCLUDE_DIRS})
   target_link_libraries(${module} PUBLIC ${OpenCV_LIBS} Eigen3::Eigen PRIVATE yaml-cpp)
 endforeach()
+
+# 算法实现随所属模块编译，不额外暴露模块间依赖
+target_sources(detector PRIVATE src/lightbar_refine.cpp)
 
 # 网络检测：YOLO 一条路，只有 detector 用得到
 add_library(yolo STATIC src/yolo.cpp)

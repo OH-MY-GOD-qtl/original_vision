@@ -14,6 +14,8 @@
 // 滑动条只能绑 int，小数参数用放大倍数存
 struct Sliders
 {
+    int refine_radius;
+    int refine_contrast;
     int enemy_red;       // 0 蓝 / 1 红
     int color;           // 敌方通道差值阈值
     int brightness;      // 灰度阈值
@@ -66,16 +68,15 @@ static vision::DetectorParams to_params()
     params.max_center_offset = sliders.center_offset / 100.0;
     params.min_armor_ratio = sliders.armor_ratio_min / 100.0;
     params.max_armor_ratio = sliders.armor_ratio_max / 100.0;
+    params.refine_radius_px = sliders.refine_radius;
+    params.refine_min_contrast = sliders.refine_contrast;
     return params;
 }
 
-int main(int, char *argv[])
+static void set_sliders(const vision::DetectorParams &initial)
 {
-    const std::string path = argv[1];
-
-    vision::Detector detector(path); // 算法与生产链路同一份
-    const vision::DetectorParams initial = detector.params(); // 从现有配置起步
-
+    sliders.refine_radius = initial.refine_radius_px;
+    sliders.refine_contrast = static_cast<int>(initial.refine_min_contrast);
     sliders.enemy_red = initial.is_red ? 1 : 0;
     sliders.color = static_cast<int>(initial.color_threshold);
     sliders.brightness = static_cast<int>(initial.brightness_threshold);
@@ -87,13 +88,42 @@ int main(int, char *argv[])
     sliders.center_offset = static_cast<int>(initial.max_center_offset * 100);
     sliders.armor_ratio_min = static_cast<int>(initial.min_armor_ratio * 100);
     sliders.armor_ratio_max = static_cast<int>(initial.max_armor_ratio * 100);
+}
 
+static void print_config()
+{
+    std::printf("\n# 复制到 auto_aim.yaml\n");
+    std::printf("enemy_color: \"%s\"\n", sliders.enemy_red ? "red" : "blue");
+    std::printf("color_threshold: %d\n", sliders.color);
+    std::printf("brightness_threshold: %d\n", sliders.brightness);
+    std::printf("morph_size: %d\n", sliders.morph_size);
+    std::printf("min_lightbar_area: %d\n", sliders.min_area);
+    std::printf("min_lightbar_ratio: %.1f\n", sliders.lightbar_ratio / 10.0);
+    std::printf("min_height_ratio: %.2f\n", sliders.height_ratio / 100.0);
+    std::printf("max_tilt_diff_deg: %.1f\n", sliders.tilt_diff / 10.0);
+    std::printf("max_center_offset: %.2f\n", sliders.center_offset / 100.0);
+    std::printf("min_armor_ratio: %.2f\n", sliders.armor_ratio_min / 100.0);
+    std::printf("max_armor_ratio: %.2f\n", sliders.armor_ratio_max / 100.0);
+    std::printf("refine_radius_px: %d\n", sliders.refine_radius);
+    std::printf("refine_min_contrast: %d\n", sliders.refine_contrast);
+}
+
+int main(int, char *argv[])
+{
+    const std::string path = argv[1];
+
+    vision::Detector detector(path); // 算法与生产链路同一份
+    const vision::DetectorParams initial = detector.params(); // 从现有配置起步
+
+    set_sliders(initial);
     vision::Camera camera(path);
 
     const std::string view_win = "detector tuning";
     const std::string mask_win = "lightbar mask";
 
     const std::vector<Slider> list = {
+        {"refine_radius_px", &sliders.refine_radius, 10},
+        {"refine_min_contrast", &sliders.refine_contrast, 255},
         {"enemy_red 0blue 1red", &sliders.enemy_red, 1},
         {"color_threshold", &sliders.color, 255},
         {"brightness_threshold", &sliders.brightness, 255},
@@ -124,7 +154,9 @@ int main(int, char *argv[])
         const cv::Mat mask = detector.lightbar_mask(frame.img);
         const cv::Mat thick = detector.close(mask);
         const std::vector<cv::RotatedRect> bars = detector.find_lightbars(thick);
-        const std::vector<vision::Armor> armors = detector.pair(bars);
+        cv::Mat gray;
+        cv::cvtColor(frame.img, gray, cv::COLOR_BGR2GRAY);
+        const std::vector<vision::Armor> armors = detector.pair(bars, gray);
 
         for (const auto &bar : bars) // 绿框：认下的灯条
         {
@@ -147,18 +179,6 @@ int main(int, char *argv[])
                         cv::countNonZero(mask));
     }
 
-    std::printf("\n# 复制到 auto_aim.yaml\n");
-    std::printf("enemy_color: \"%s\"\n", sliders.enemy_red ? "red" : "blue");
-    std::printf("color_threshold: %d\n", sliders.color);
-    std::printf("brightness_threshold: %d\n", sliders.brightness);
-    std::printf("morph_size: %d\n", sliders.morph_size);
-    std::printf("min_lightbar_area: %d\n", sliders.min_area);
-    std::printf("min_lightbar_ratio: %.1f\n", sliders.lightbar_ratio / 10.0);
-    std::printf("min_height_ratio: %.2f\n", sliders.height_ratio / 100.0);
-    std::printf("max_tilt_diff_deg: %.1f\n", sliders.tilt_diff / 10.0);
-    std::printf("max_center_offset: %.2f\n", sliders.center_offset / 100.0);
-    std::printf("min_armor_ratio: %.2f\n", sliders.armor_ratio_min / 100.0);
-    std::printf("max_armor_ratio: %.2f\n", sliders.armor_ratio_max / 100.0);
-
+    print_config();
     return 0;
 }

@@ -24,25 +24,6 @@ class Logger : public nvinfer1::ILogger
     }
 };
 
-// 四点必须构成凸四边形：面积不为零，且四个内角叉积与绕向同号；自交或共线会让 PnP 解出无意义位姿
-bool is_convex_quad(const cv::Point2f *quad)
-{
-    float area2 = 0.0f; // 鞋带公式的两倍面积，符号就是绕向
-    for (int p = 0; p < 4; ++p)
-        area2 += quad[p].x * quad[(p + 1) % 4].y - quad[(p + 1) % 4].x * quad[p].y;
-    if (std::abs(area2) < 2.0f) // 面积 ≥ 1 px²，四点共线或重合直接丢
-        return false;
-
-    for (int p = 0; p < 4; ++p)
-    {
-        const cv::Point2f a = quad[(p + 1) % 4] - quad[p];
-        const cv::Point2f b = quad[(p + 2) % 4] - quad[(p + 1) % 4];
-        if ((a.x * b.y - a.y * b.x) * area2 <= 0.0f) // 叉积与绕向反号 = 凹或自交
-            return false;
-    }
-    return true;
-}
-
 // 初始化阶段用：CUDA 调用失败时抛出具体错误码含义
 void check_cuda(cudaError_t err, const char *what)
 {
@@ -234,7 +215,7 @@ std::vector<Armor> Yolo::decode()
 
         Armor armor;
         armor.corners = {corner[0], corner[3], corner[2], corner[1]}; // 模型给左上、左下、右下、右上
-        if (!is_convex_quad(armor.corners.data())) // 退化的四边形交给 PnP 只会解出垃圾位姿
+        if (!valid_corners(armor.corners)) // 退化的四边形交给 PnP 只会解出垃圾位姿
             continue;
 
         armor.unit = units[size_t(index)]; // 模型类别序号，0 起，语义见训练定义

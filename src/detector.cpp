@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 
 #include <opencv2/imgproc.hpp>
 #include <yaml-cpp/yaml.h>
@@ -64,6 +65,8 @@ vision::DetectorParams load_detector_params(const YAML::Node &yaml)
     params.max_center_offset = yaml["max_center_offset"].as<double>();
     params.min_armor_ratio = yaml["min_armor_ratio"].as<double>();
     params.max_armor_ratio = yaml["max_armor_ratio"].as<double>();
+    params.refine_radius_px = yaml["refine_radius_px"].as<int>();
+    params.refine_min_contrast = yaml["refine_min_contrast"].as<double>();
     return params;
 }
 
@@ -86,8 +89,12 @@ Detector::~Detector() = default;
 
 void Detector::set_params(const DetectorParams &params)
 {
+    if (params.refine_radius_px < 0 ||
+        !(params.refine_min_contrast >= 0 && params.refine_min_contrast <= 255))
+        throw std::invalid_argument("灯条精修半径不能为负，灰度差范围为 0~255");
     params_ = params;
-    kernel_ = cv::Mat::ones(params_.morph_size, params_.morph_size, CV_8U); // 方形核，点阵屏缝隙各向分布
+    kernel_ =
+        cv::Mat::ones(params_.morph_size, params_.morph_size, CV_8U); // 方形核，点阵屏缝隙各向分布
 }
 
 // 生产路径：全程只写内部缓冲，一次复制都不做
@@ -95,7 +102,8 @@ std::vector<Armor> Detector::detect(const cv::Mat &img)
 {
     if (yolo_)
         return yolo_->detect(img);
-    return pair(find_lightbars(close_into(mask_into(img))));
+    const auto bars = find_lightbars(close_into(mask_into(img)));
+    return pair(bars, gray_);
 }
 
 cv::Mat Detector::lightbar_mask(const cv::Mat &img) const
@@ -153,8 +161,9 @@ std::vector<cv::RotatedRect> Detector::find_lightbars(const cv::Mat &mask) const
 }
 
 // 左右配对：先算出所有过筛的候选，再按一致性贪心认领，一根灯条只用一次
-std::vector<Armor> Detector::pair(const std::vector<cv::RotatedRect> &bars) const
+std::vector<Armor> Detector::pair(const std::vector<cv::RotatedRect> &bars, const cv::Mat &gray) const
 {
+    CV_Assert(gray.empty() || gray.type() == CV_8UC1);
     struct Candidate
     {
         double score; // 三个一致性偏差之和，越小越像同一块板
@@ -215,7 +224,13 @@ std::vector<Armor> Detector::pair(const std::vector<cv::RotatedRect> &bars) cons
         cv::Point2f left_top, left_bottom, right_top, right_bottom;
         endpoints(bars[c.left], left_top, left_bottom);
         endpoints(bars[c.right], right_top, right_bottom);
-        armors.push_back(make_armor(left_top, right_top, right_bottom, left_bottom));
+        auto armor = make_armor(left_top, right_top, right_bottom, left_bottom);
+        auto refined = armor.corners;
+        if (params_.refine_radius_px > 0 && !gray.empty() &&
+            refine_bar(gray, bars[c.left], refined[0], refined[3]) &&
+            refine_bar(gray, bars[c.right], refined[1], refined[2]) && valid_corners(refined))
+            armor.corners = refined; // 单侧失败时两侧都用粗角点
+        armors.push_back(armor);
     }
     return armors;
 }

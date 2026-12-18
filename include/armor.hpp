@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cmath>
 
 #include <Eigen/Core>
 #include <opencv2/core.hpp>
@@ -18,6 +19,21 @@ struct Armor
     double yaw = 0.0;                              // 板面法线的世界系偏航角，rad，正为向右
     bool solved = false;                           // Solver 解算成功才置 true
 };
+
+// 图像 y 向下，左上起顺时针。叉积同时排除重合、共线、自交和反序
+inline bool valid_corners(const std::array<cv::Point2f, 4> &points)
+{
+    for (size_t i = 0; i < points.size(); ++i)
+    {
+        const auto a = points[(i + 1) % 4] - points[i];
+        const auto b = points[(i + 2) % 4] - points[(i + 1) % 4];
+        const double cross = a.cross(b);
+        if (!std::isfinite(cross) || cross <= 0)
+            return false;
+    }
+    const auto diagonal = points[2] - points[0];
+    return diagonal.cross(points[3] - points[1]) >= 2.0; // 面积至少 1 px²
+}
 
 // 四角点求中心，像素角点和投影结果都走它
 inline cv::Point2f center_of(const std::array<cv::Point2f, 4> &corners)
