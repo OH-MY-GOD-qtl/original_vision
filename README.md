@@ -20,7 +20,7 @@
 | `Camera2` | D435 彩色取流，640×480 BGR8@60，输出 BGR 图 + 曝光中点时刻，掉线自动重连 |
 | `Detector` | 图像 → 装甲板像素角点；`model` 转发 `Yolo`，`classic` 走传统色差法 |
 | `Yolo` | TensorRT 四关键点网络，一次推理同时给出角点、兵种与颜色 |
-| `Solver` | 四个像素角点和曝光时刻的云台姿态 → 板心世界坐标、板面 yaw 和测量协方差 |
+| `Solver` | 四个像素角点和曝光时刻的云台姿态 → 板心世界坐标、板面 yaw / pitch / roll 和四维测量协方差 |
 | `Tracker` | 多帧装甲板 → 唯一目标（10 维卡尔曼：圆心 + 速度 + 水平加速度 + 转角） |
 | `Aimer` | 圆周预瞄 + 重力/阻力/端到端延迟补偿；开火门：偏差折算到弹着面，连续达标才置 `shoot` |
 | `Gimbal` | 指令 ↔ 下位机串口（115200 8N1，CRC16） |
@@ -104,7 +104,7 @@ trtexec --onnx=assets/yolo/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx \
 ./build/calibration/timestamp_check configs/auto_aim.yaml  # 时间戳链路自检
 ```
 
-离线几何回归无需接相机或串口。合成灯条的颜色、传统检测参数和回退条件从 `configs/geometry_test.yaml` 读取。解算和跟踪读取 `configs/auto_aim.yaml`，其中的 `detector: model` 不会触发模型加载。测试覆盖灰度精修与整板回退、姿态变化、角点噪声、退化输入、协方差和跟踪增益。
+离线几何回归无需接相机或串口。合成灯条的颜色、传统检测参数和回退条件从 `configs/geometry_test.yaml` 读取。解算和跟踪读取 `configs/auto_aim.yaml`，其中的 `detector: model` 不会触发模型加载。测试覆盖灰度精修与整板回退、板面俯仰和自转、云台姿态变化、角点噪声、退化输入、协方差和跟踪增益。
 
 ```bash
 ctest --test-dir build -V -R geometry
@@ -129,7 +129,7 @@ ctest --test-dir build -V -R geometry
 apps/          总链路
 assets/        ONNX 模型（引擎按机器生成，不入库）
 calibration/   标定工具，一个文件一个标定
-configs/       auto_aim.yaml 总配置、calibration.yaml 棋盘格几何
+configs/       auto_aim.yaml 总配置、geometry_test.yaml 离线回归夹具、calibration.yaml 棋盘格几何
 include/       模块头与共享类型头
 src/           模块实现及内部算法，按模块编译
 test/          八个观察窗与离线几何回归
@@ -141,14 +141,15 @@ vision-engineering-lessons.md  工程经验笔记
 
 - **风格**：简单性四级（目标 → 架构 → 设计 → 实现）；单文件 ≤250 行、单函数 ≤80 行（相机模块除外）；可调参数只进 YAML
 - **时间基准**：`Frame` 绑定图像与曝光中点，`t` 从相机一路传到 `Tracker::track` 与 `Aimer::aim`，不调 `now()`；设备戳单位 10ns、标曝光开始，帧间隔恒 6.047ms（165.37fps）；构造时预热 100 帧取最小 lag 当基准，不加传输延迟标定（与曝光时长恒等抵消）；`timestamp_check` 自检
-- **坐标与角度**：云台/相机系 x 右、y 下、z 前；`yaw = atan2(x, z)` 正右，`pitch = -asin(y / ‖p‖)` 正上；`R_gimbal2world = Ry(yaw)Rx(pitch)`；`direction_of` / `angles_of` / `plate_rotation` 是唯一换算入口；解算结果直接存世界系，`Armor::yaw` 是板面法线的世界系偏航角
+- **坐标与角度**：云台/相机系 x 右、y 下、z 前；`yaw = atan2(x, z)` 正右，`pitch = -asin(y / ‖p‖)` 正上；`R_gimbal2world = Ry(yaw)Rx(pitch)`；`direction_of` / `angles_of` / `plate_rotation` / `plate_angles` 是角度换算入口；解算结果直接存世界系，`Armor::yaw` 是板面法线的世界系偏航角
 - **检测**：`detector: model|classic` 二选一，两条都输出 `std::vector<Armor>`。`model` 走 `Yolo`：等比缩放 480×640（1440×1080 整除无 pad）、页锁定 NCHW；`21×6300` 解出四角点/9 类兵种/4 色，角点越界与凸四边形检查，`output_rows != 21` 构造期抛异常，白板直接返回（不做历史过滤）；`classic` 走色差阈值 → 闭运算 → 灯条筛选 → 贪心配对（得分 = 高度差 + 倾角差 + 上下错位，不含 `gap/h`），`min_armor_ratio 1.5` / `max_armor_ratio 3.5` 挡方框与跨车误配，中间图复用 `mutable` 成员缓冲，`opencv_threads` 走 YAML
 - **角点精修**（`src/lightbar_refine.cpp`）在传统检测完成配对后，用灰度半高点拟合灯条中轴和端点。任一侧越界、对比度不足或位移过大，整板回退到原始四点。网络检测沿用模型角点。
-- **解算**（`src/solver.cpp`）接收左上、右上、右下、左下四个灯条中轴端点。检查凸性和绕向，剔除 IPPE 候选中角点在相机后方的解，再选模型向下轴最接近世界向下轴的一支。手眼、云台姿态和两轴偏置在每帧合成一次。
-- **几何拟合**（`src/solver_fit.cpp`）假设底盘水平、安装倾角固定，使用与 `project()` 相同的投影模型，以 Gauss-Newton 优化世界系 `[x,y,z,yaw]`。用像素残差和投影雅可比估计 4×4 局部协方差。退化、背面或最大角点残差超限时返回 `solved=false`。
-- **测量权重**由 `Tracker` 处理。它在 `Armor::covariance` 的位置和角度对角元上分别加 `track_measure_noise` 和 `track_yaw_noise`，保留坐标间的相关性。额外方差用于覆盖模型和安装的不确定性，原方差值沿用作初值。
+- **解算**（`src/solver.cpp`）接收按左上、右上、右下、左下排列的灯条中轴端点。手眼、云台姿态和两轴偏置每帧合成一次。模型点位于板心局部坐标系的 z=0 平面，+z 指向板内。分别拟合 IPPE 的两个候选，再结合重投影残差和标称倾角选解。
+- **六自由度拟合**（`src/solver_fit.cpp`）用 Gauss-Newton 联合优化世界系 `[x,y,z,yaw,pitch,roll]`。板面旋转为 `Ry(yaw + π) Rx(-pitch) Rz(roll)`。yaw 和 pitch 描述朝外法线，仰角向上为正，roll 绕板面向内法线自转，从正面看顺时针为正。退化、背面或残差超限的候选会被丢弃。没有有效候选时清零结果并置 `solved=false`。
+- **投影和协方差**使用完整位姿计算 `repr`，对六维信息矩阵求逆，取 `[x,y,z,yaw]` 对应的 4×4 子矩阵传给跟踪器。跟踪器只估计板面的 yaw，跟踪框按标称倾角和零 roll 绘制。实测四角用 `project(xyz, yaw, pitch, roll)` 重建，各角度采用弧度。
+- **测量权重**由 `Tracker` 处理。它以 `Armor::covariance` 为底，在位置和角度对角元上分别加 `track_measure_noise` 和 `track_yaw_noise` 作为模型与安装误差的方差下限，坐标间相关性原样保留。
 - **模块边界**：一个模块一个静态库（target 名 = 模块名），构造函数只收 `config_path`；耦合只经共享类型头（`Frame` / `Armor` / `Target` / `Command` / `angle` / `viz`）；解算失败沿 `Armor::solved` 传递，丢失超时返回 `nullopt`；相机 SDK 头只在 `camera.cpp` / `camera2.cpp` 包含（头里前置声明）；只有 `apps/auto_aim` 与 `auto_aim_test` 调 `Gimbal::send`
-- **配置与算法**：`configs/auto_aim.yaml` 是可调参数唯一数据源（曝光、检测、内参、手眼、跟踪、瞄准、串口），缺项或类型错误直接抛异常；固定几何（4 块板、90° 间距）写在 `Target::armor_count`；`DetectorParams` 定义一次，生产链路与 `detector_tuning` 共用；检测四步公开只为调参；`center_of`、角度换算、`plate_spacing` 等重复实现收口到共享头
+- **配置与算法**：`configs/auto_aim.yaml` 是生产可调参数唯一数据源（曝光、检测、内参、手眼、跟踪、瞄准、串口），缺项或类型错误直接抛异常；离线灯条回归用独立夹具 `configs/geometry_test.yaml`，不跟随生产调参；固定几何（4 块板、90° 间距）写在 `Target::armor_count`；`DetectorParams` 定义一次，生产链路与 `detector_tuning` 共用；检测四步公开只为调参；`center_of`、角度换算、`plate_spacing` 等重复实现收口到共享头
 - **跟踪**：10 维 EKF `[cx cy cz vx vy vz ax az θ ω]`，x/z 白噪声加加速度、y 白噪声加速度、θ 白噪声角加速度，观测 `[xyz, yaw]`；圆半径 `armor_radius=200mm` 走配置，板数固定 4 块（90° 均布，`Target::armor_count` 写死）；关联先过环形门限 `armor_radius_tolerance=150mm` 再取最近邻；换板用 `remainder` 对齐 θ、转速不变；丢失靠预测撑 `track_max_lost_ms=120`，超时重起步；预瞄沿圆周走 `target.armor(t, plate)`
 - **瞄准**：两段式预瞄给初值，重力 $\frac{1}{2}gt^2$ 抬高瞄准点后按抬高后的弹道距离迭代 `flight` 至自洽（等价于倾斜弹道用仰角算水平速度），预瞄时刻取 `flight + latency_ms`（曝光中点到云台到位含处理、串口、云台响应）；选板在弹着时刻做（板面法线 · 板指向相机最大，最差入射 46.7°，无需滞回）；`air_drag_k` 非 0 时用 $t=(e^{kd}-1)/(kv_0)$；`yaw_vel` / `pitch_vel` 与 `yaw_acc` / `pitch_acc` 对预瞄模型 5ms 中心差分（不用帧间差分，换板会出假尖峰）
 - **开火门**：在 `Aimer::aim` 里，`distance·tan(err)`（`atan2(|cross|, dot)`）连续 < `fire_miss_mm=60`、距离 500~7000mm、够 `fire_delay_ms=50` 才置 `shoot`；条件破了或丢目标立刻清零计时；换板 3.33° 跳变会自动关门；无目标先原位停留 `lost_hold_ms` 再按 `return_deg_per_s` 归零，两轴归零后 `mode=0` 交还电控
@@ -178,10 +179,11 @@ vision-engineering-lessons.md  工程经验笔记
 
 #### 角点与位置验证
 
-1. 固定一块已知位置的矩形板，分别在近处和远处运行 `solver_test`。绿框表示解算成功，橙框表示拒绝，洋红线表示板面法线的水平方向。用 `refine_radius_px: 0` 关闭精修做对照。默认搜索半径 2 px，内外灰度差下限 `refine_min_contrast` 为 25。
-2. 对照实测板心，分别看坐标均值偏差、抖动和拒绝比例。终端的 `yaw` 是板心方位，`board` 是板面朝向，`repr` 是四点中最大的像素误差。`sigma_xyz` 与 `sigma_board` 是单帧估计的标准差。每累计 100 个只检测到一块板的帧，打印成功数和有效样本的 xyz、距离、方位及板面朝向均值与标准差。无检测和多板帧不计入分母。
-3. 接入串口后用 `--gimbal`，固定目标和底盘，只转云台。比较各姿态下同一板心的世界坐标。若实际板面倾角变化或存在横滚，固定模型可能产生偏差或拒绝观测。
-4. `solver_corner_sigma_px` 默认 0.5 px，是单个角点每个分量的标准差初值。`solver_max_error_px` 默认 3 px，按最大角点残差筛选。实拍校验后再确定这两个值。局部协方差无法覆盖标定偏差、错误选解或系统性端点偏移。
+1. 固定一块已知位置的矩形板，分别在近处和远处运行 `solver_test`。绿框表示解算成功，橙框表示拒绝，洋红线表示板面朝外法线的投影。用 `refine_radius_px: 0` 关闭精修做对照。默认搜索半径 2 px，内外灰度差下限 `refine_min_contrast` 为 25。
+2. 对照实测板心，分别看坐标均值偏差、抖动和拒绝比例。终端的 `yaw` 和 `pitch` 是板心方向。`board_yaw`、`board_pitch` 和 `board_roll` 是板面姿态，单位为度。`repr` 是四个角点中最大的像素误差。`sigma_xyz` 与 `sigma_board_yaw` 是单帧估计的标准差。每累计 100 个只检测到一块板的帧，打印成功数和有效样本的 xyz、距离、方位及板面朝向均值与标准差。无检测和多板帧不计入分母。
+3. 接入串口后用 `--gimbal`，固定目标和底盘，只转云台。比较各姿态下同一板心的世界坐标。再固定云台，绕板面法线转动板子，观察 `board_roll` 是否随之变化，板心和法线是否稳定。
+4. `armor_tilt_deg: 112` 对应标称法线仰角 22°。新增的 `solver_pitch_sigma_deg: 15` 控制选解时对标称角度的偏好，越大越弱。两者都不限制拟合范围。远距离、接近竖直或实际倾角偏离标称值较多时，单帧平面双解仍可能混淆。
+5. `solver_corner_sigma_px` 当前 0.5 px，是单个角点每个分量的标准差初值。`solver_max_error_px` 当前 10 px，比较拟合后最大角点残差。六自由度拟合可以把单点偏差分摊到四角，门限偏宽时可能接受位置明显错误的结果。实拍时同时对照板心真值和拒绝率。局部协方差无法覆盖标定偏差、错误选解或系统性端点偏移。
 
 #### 标定工具
 
@@ -224,11 +226,11 @@ vision-engineering-lessons.md  工程经验笔记
 
 ### 3.10 配置
 
-`configs/auto_aim.yaml` 是唯一一份相机参数，也是总配置；`configs/calibration.yaml` 只放棋盘格几何。相机 2（D435）段只有 `d435_exposure_ms`（0 自动 / >0 手动 ms）。检测段 `detector` 选前后端，`model_path` 指引擎、`score_threshold` 是置信度下限；`detector: classic` 时灯条参数生效。
+`configs/auto_aim.yaml` 是唯一一份相机参数，也是生产总配置；`configs/geometry_test.yaml` 只放离线灯条回归的合成参数（与生产调参隔离）；`configs/calibration.yaml` 只放棋盘格几何。相机 2（D435）段只有 `d435_exposure_ms`（0 自动 / >0 手动 ms）。检测段 `detector` 选前后端，`model_path` 指引擎、`score_threshold` 是置信度下限；`detector: classic` 时灯条参数生效。
 
 ## 4 未来优化方向
 
-- 现场标定：`latency_ms`（当前 12.0 是估值）、`fire_miss_mm` / `fire_delay_ms`、`track_measure_noise` / `track_yaw_noise`、`air_drag_k`（当前 0）
+- 现场标定：`latency_ms`（当前 12.0 是估值）、`fire_miss_mm` / `fire_delay_ms`、`solver_corner_sigma_px` / `solver_max_error_px`（当前 0.5 / 10.0，需实拍确认）、`track_measure_noise` / `track_yaw_noise`、`air_drag_k`（当前 0）
 - 整机建模：当前四块装甲板按同一水平面（同一半径、同一高度，90° 等角分布）建模；未考虑整机几何与高低板，后续需按整机模型适配不同高度/半径的装甲板
 - 自启动：还没有自启脚本与 `.desktop` 配置（可参考 sp_vision_25 的 `autostart.sh` + `screen` 方案）
 - 核实 `image_flip: 180` 与 `camera_matrix` 是否匹配
