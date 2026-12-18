@@ -54,6 +54,7 @@ endforeach()
 
 # 算法实现随所属模块编译，不额外暴露模块间依赖
 target_sources(detector PRIVATE src/lightbar_refine.cpp)
+target_sources(solver PRIVATE src/solver_fit.cpp)
 
 # 网络检测：YOLO 一条路，只有 detector 用得到
 add_library(yolo STATIC src/yolo.cpp)

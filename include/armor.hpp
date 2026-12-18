@@ -17,7 +17,8 @@ struct Armor
     bool alive = true;                             // 是否存活；传统检测恒为 true
     Eigen::Vector3d xyz = Eigen::Vector3d::Zero(); // 世界系坐标，solved 为 true 时有效
     double yaw = 0.0;                              // 板面法线的世界系偏航角，rad，正为向右
-    bool solved = false;                           // Solver 解算成功才置 true
+    bool solved = false;                          // Solver 解算成功才置 true
+    Eigen::Matrix4d covariance = Eigen::Matrix4d::Zero(); // 世界系 [x,y,z,yaw] 测量协方差，m、rad
 };
 
 // 图像 y 向下，左上起顺时针。叉积同时排除重合、共线、自交和反序

@@ -3,25 +3,33 @@
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 
 #include <opencv2/calib3d.hpp>
+#include <opencv2/core/eigen.hpp>
 #include <yaml-cpp/yaml.h>
 
 namespace
 {
 
-// 装甲板四角：灯条中轴线端点，单位 m，y 朝下，左上 右上 右下 左下
-// tilt 是板面相对竖直的倾角，上边缘后仰时为正
-std::vector<cv::Point3f> model_points(double gap_m, double length_m, double tilt)
+// 灯条中轴线四端点，单位 m，左上 右上 右下 左下。竖直板为 90°，上边缘后仰为正
+std::vector<cv::Point3d> model_points(const YAML::Node &yaml)
 {
-    const auto hx = static_cast<float>(gap_m / 2);
-    const auto hy = static_cast<float>(length_m / 2);
-    const auto c = static_cast<float>(std::cos(tilt));
-    const auto s = static_cast<float>(std::sin(tilt));
-    return {{-hx, -hy * c, hy * s},
-            {hx, -hy * c, hy * s},
-            {hx, hy * c, -hy * s},
-            {-hx, hy * c, -hy * s}};
+    const double x = yaml["lightbar_gap"].as<double>() / 2000.0;
+    const double h = yaml["lightbar_length"].as<double>() / 2000.0;
+    const double tilt = (yaml["armor_tilt_deg"].as<double>() - 90.0) * vision::deg2rad;
+    const double y = h * std::cos(tilt);
+    const double z = h * std::sin(tilt);
+    if (!(x > 0 && h > 0 && std::abs(tilt) < vision::pi / 2 && std::isfinite(x) &&
+          std::isfinite(h)))
+        throw std::invalid_argument("灯条间距、长度和竖直投影必须为正");
+    return {{-x, -y, z}, {x, -y, z}, {x, y, -z}, {-x, y, -z}};
+}
+
+Eigen::Vector3d offset_m(const YAML::Node &node)
+{
+    const auto v = node.as<std::array<double, 3>>();
+    return Eigen::Vector3d(v[0], v[1], v[2]) / 1000.0;
 }
 
 } // namespace
@@ -31,18 +39,17 @@ namespace vision
 
 Solver::Solver(const std::string &config_path)
 {
-    const YAML::Node yaml = YAML::LoadFile(config_path); // 缺少配置项或类型错误会抛异常
-
-    auto k = yaml["camera_matrix"].as<std::vector<double>>();
+    const YAML::Node yaml = YAML::LoadFile(config_path);
+    auto k = yaml["camera_matrix"].as<std::array<double, 9>>();
     auto d = yaml["distort_coeffs"].as<std::vector<double>>();
     camera_matrix_ = cv::Mat(3, 3, CV_64F, k.data()).clone();
-    distort_coeffs_ = cv::Mat(1, static_cast<int>(d.size()), CV_64F, d.data()).clone();
-
-    const double gap_m = yaml["lightbar_gap"].as<double>() / 1000.0;
-    const double length_m = yaml["lightbar_length"].as<double>() / 1000.0;
-    // 配置按「板面与地面夹角」给，竖直是 90，减掉 90 才是相对竖直的后仰角
-    const double tilt = (yaml["armor_tilt_deg"].as<double>() - 90.0) * deg2rad;
-    model_ = model_points(gap_m, length_m, tilt);
+    distort_coeffs_ = cv::Mat(d, true);
+    model_ = model_points(yaml);
+    corner_sigma_ = yaml["solver_corner_sigma_px"].as<double>();
+    max_error_ = yaml["solver_max_error_px"].as<double>();
+    if (!(corner_sigma_ > 0 && max_error_ > 0 && std::isfinite(corner_sigma_) &&
+          std::isfinite(max_error_)))
+        throw std::invalid_argument("角点标准差和重投影误差上限必须为正且有限");
 
     // 手眼：先绕光轴 roll，再绕 +x 抬头 pitch，最后绕 +y 偏右 yaw
     const double yaw = yaml["handeye_yaw_deg"].as<double>() * deg2rad;
@@ -51,82 +58,70 @@ Solver::Solver(const std::string &config_path)
     R_camera2gimbal_ = Eigen::AngleAxisd(yaw, Eigen::Vector3d::UnitY()) *
                        Eigen::AngleAxisd(pitch, Eigen::Vector3d::UnitX()) *
                        Eigen::AngleAxisd(roll, Eigen::Vector3d::UnitZ());
-
-    const auto offset = yaml["handeye_offset_mm"].as<std::vector<double>>();
-    t_camera2gimbal_ = Eigen::Vector3d(offset[0], offset[1], offset[2]) / 1000.0;
-    // 两轴异面偏置，加在内关节旋转之外，不随 pitch 转
-    const auto axis_offset = yaml["pitch_axis_offset_mm"].as<std::vector<double>>();
-    t_pitch_axis_ = Eigen::Vector3d(axis_offset[0], axis_offset[1], axis_offset[2]) / 1000.0;
+    t_camera2gimbal_ = offset_m(yaml["handeye_offset_mm"]);
+    t_pitch_axis_ = offset_m(yaml["pitch_axis_offset_mm"]);
+    set_attitude(0, 0);
 }
 
 void Solver::set_attitude(double yaw, double pitch)
 {
-    R_yaw_ = Eigen::AngleAxisd(yaw, Eigen::Vector3d::UnitY());
-    R_pitch_ = Eigen::AngleAxisd(pitch, Eigen::Vector3d::UnitX()); // pitch 正为向上
+    // 两轴异面偏置只随外关节转。一次合成，全帧正反投影共用
+    const Eigen::AngleAxisd outer(yaw, Eigen::Vector3d::UnitY());
+    const Eigen::AngleAxisd inner(pitch, Eigen::Vector3d::UnitX());
+    camera_to_world_.linear() = outer * inner * R_camera2gimbal_;
+    camera_to_world_.translation() = outer * (inner * t_camera2gimbal_ + t_pitch_axis_);
 }
 
-void Solver::solve(Armor &armor)
+bool Solver::initial_pose(const Armor &armor, Eigen::Vector4d &state) const
 {
-    const std::vector<cv::Point2f> image_points(armor.corners.begin(), armor.corners.end());
+    const std::vector<cv::Point2d> pixels(armor.corners.begin(), armor.corners.end());
+    std::vector<cv::Vec3d> rotations, translations;
+    cv::solvePnPGeneric(model_, pixels, camera_matrix_, distort_coeffs_, rotations, translations,
+                        false, cv::SOLVEPNP_IPPE);
 
-    cv::Mat rvec, tvec;
-    if (!cv::solvePnP(model_, image_points, camera_matrix_, distort_coeffs_, rvec, tvec, false,
-                      cv::SOLVEPNP_IPPE))
-        return; // 解算失败，solved 保持 false
-
-    const Eigen::Vector3d p_camera(tvec.at<double>(0), tvec.at<double>(1), tvec.at<double>(2));
-    const Eigen::Vector3d p_pitch = R_camera2gimbal_ * p_camera + t_camera2gimbal_; // 相机系 → 俯仰系
-    // 俯仰系 → 世界系，云台转动时静止目标坐标不变
-    armor.xyz = R_yaw_ * (R_pitch_ * p_pitch + t_pitch_axis_);
-
-    // 板面朝向只要旋转的第三列：模型 +z 指向板内，取负才是朝外
-    cv::Mat rotation;
-    cv::Rodrigues(rvec, rotation);
-    const Eigen::Vector3d n_camera(-rotation.at<double>(0, 2), -rotation.at<double>(1, 2),
-                                   -rotation.at<double>(2, 2));
-    const Eigen::Vector3d n_world = R_yaw_ * (R_pitch_ * (R_camera2gimbal_ * n_camera));
-    armor.yaw = std::atan2(n_world.x(), n_world.z());
-
-    armor.solved = true;
-}
-
-std::array<cv::Point2f, 4> Solver::project(const Eigen::Vector3d &xyz, double yaw) const
-{
-    return project(xyz, plate_rotation(yaw));
-}
-
-std::array<cv::Point2f, 4> Solver::project(
-    const Eigen::Vector3d &xyz, const Eigen::Matrix3d &rotation) const
-{
-    std::vector<cv::Point3f> points;
-    for (const auto &p : model_)
+    // 倾角已写入模型点，理想的模型系 → 世界系只剩绕 y 轴旋转。
+    // 双解都能贴合像素时，取模型 +y 与世界向下方向最一致的一支。
+    double best = 0.0;
+    for (size_t i = 0; i < rotations.size(); ++i)
     {
-        const Eigen::Vector3d p_world = xyz + rotation * Eigen::Vector3d(p.x, p.y, p.z);
-        // 世界系 → yaw 系去偏置 → 俯仰系 → 相机系，hand-eye 的逆变换
-        const Eigen::Vector3d p_pitch =
-            R_pitch_.inverse() * (R_yaw_.inverse() * p_world - t_pitch_axis_);
-        const Eigen::Vector3d p_camera =
-            R_camera2gimbal_.transpose() * (p_pitch - t_camera2gimbal_);
-        points.emplace_back(static_cast<float>(p_camera.x()), static_cast<float>(p_camera.y()),
-                            static_cast<float>(p_camera.z()));
+        if (!cv::checkRange(rotations[i]) || !cv::checkRange(translations[i]))
+            continue;
+        cv::Matx33d rotation;
+        cv::Rodrigues(rotations[i], rotation);
+        const auto &t = translations[i];
+        const auto visible = [&](const cv::Point3d &p)
+        { return (rotation * cv::Vec3d(p.x, p.y, p.z))[2] + t[2] > 0; };
+        if (!std::all_of(model_.begin(), model_.end(), visible))
+            continue;
+
+        Eigen::Matrix3d camera_rotation;
+        cv::cv2eigen(rotation, camera_rotation);
+        const Eigen::Matrix3d world = camera_to_world_.linear() * camera_rotation;
+        if (!world.allFinite() || world(1, 1) <= best)
+            continue;
+        best = world(1, 1);
+        state.head<3>() = camera_to_world_ * Eigen::Vector3d(t.val);
+        state(3) = std::atan2(-world(0, 2), -world(2, 2)); // 模型 +z 向内
     }
-
-    std::vector<cv::Point2f> pixels;
-    const cv::Vec3d zero(0, 0, 0); // 点已在相机系，旋转和平移都填 0
-    cv::projectPoints(points, zero, zero, camera_matrix_, distort_coeffs_, pixels);
-
-    std::array<cv::Point2f, 4> corners;
-    std::copy(pixels.begin(), pixels.end(), corners.begin());
-    return corners;
+    return best > 0 && state.allFinite();
 }
 
-double Solver::reproj_error(const Armor &armor) const
+void Solver::solve(Armor &armor) const
 {
-    const std::array<cv::Point2f, 4> reproj = project(armor.xyz, armor.yaw);
-    double error = 0.0;
-    for (size_t i = 0; i < 4; ++i)
-        error = std::max(error, double(cv::norm(reproj[i] - armor.corners[i])));
-    return error;
+    armor.solved = false;
+    armor.covariance.setZero();
+    if (!valid_corners(armor.corners))
+        return;
+
+    Eigen::Vector4d state;
+    Eigen::Matrix4d covariance;
+    if (!initial_pose(armor, state) || !refine(armor, state, covariance))
+        return;
+
+    armor.xyz = state.head<3>();
+    armor.yaw = std::remainder(state(3), 2 * pi);
+    armor.covariance = covariance;
+    armor.solved = true;
 }
 
 } // namespace vision

@@ -43,6 +43,8 @@ distort_coeffs: [-0.0756689153, 0.1281247, 5.57990328e-05, -2.47610297e-05, 0]
 lightbar_length: 55
 lightbar_gap: 130
 armor_tilt_deg: 112 # 板面与地面的夹角，度；竖直板为 90，大于 90 表示上边缘后仰
+solver_corner_sigma_px: 0.5  # 单个角点每一维的标准差初值，需用实拍数据标定
+solver_max_error_px: 3.0     # 固定倾角拟合后，任一角点残差超过此值则舍弃
 # 手眼：相机相对炮管的安装角，度；正为偏右 / 偏上 / 图像顺时针
 handeye_yaw_deg: 0.7730
 handeye_pitch_deg: 1.3430
