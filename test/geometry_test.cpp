@@ -89,15 +89,38 @@ void check_poses(vision::Solver &solver)
         }
 }
 
-void check_noisy_pose(vision::Solver &solver)
+// 固定板心，改变法线方向并绕法线自转。覆盖负仰角、竖直板、跨 ±π 和非零云台姿态
+void check_full_pose(vision::Solver &solver)
+{
+    solver.set_attitude(0.12, -0.06);
+    const Eigen::Vector3d xyz(0.08, -0.04, 2.0);
+    for (double yaw : {pi - 0.4, pi, pi + 0.5})
+        for (double pitch : {-15., 0., 12., 37.})
+            for (double roll : {-25., 0., 20.})
+            {
+                const double p = pitch * deg2rad, r = roll * deg2rad;
+                const auto rotation = vision::plate_rotation(yaw, p, r);
+                check((-rotation.col(2)).isApprox(vision::direction_of(yaw, p)), "自转改变了法线");
+                Armor armor;
+                armor.corners = solver.project(xyz, yaw, p, r);
+                solver.solve(armor);
+                check(armor.solved && (armor.xyz - xyz).norm() < 1e-4, "六自由度位置恢复失败");
+                check(std::abs(std::remainder(armor.yaw - yaw, 2 * pi)) < 1e-4 &&
+                          std::abs(armor.pitch - p) < 1e-4 && std::abs(armor.roll - r) < 1e-4,
+                      "板面姿态恢复失败");
+                check(solver.reproj_error(armor) < 1e-3, "完整姿态重投影失败");
+            }
+}
+
+void check_noisy_pose(vision::Solver &solver, double pitch, double roll)
 {
     solver.set_attitude(0, 0);
     const Eigen::Vector3d xyz(0, 0, 5);
     const double board = pi + 30 * deg2rad;
-    const auto corners = solver.project(xyz, board);
+    const auto corners = solver.project(xyz, board, pitch * deg2rad, roll * deg2rad);
     std::mt19937 rng(123);
     std::normal_distribution<float> noise(0, 0.5f);
-    std::vector<double> angles, positions;
+    std::vector<double> angles, pitches, rolls, positions;
     for (int i = 0; i < 1000; ++i)
     {
         Armor armor;
@@ -111,18 +134,21 @@ void check_noisy_pose(vision::Solver &solver)
         if (!armor.solved)
             continue;
         angles.push_back(std::abs(std::remainder(armor.yaw - board, 2 * pi)) / deg2rad);
+        pitches.push_back(std::abs(armor.pitch / deg2rad - pitch));
+        rolls.push_back(std::abs(armor.roll / deg2rad - roll));
         positions.push_back((armor.xyz - xyz).norm());
     }
     check(angles.size() >= 980, "有效样本过少");
-    std::sort(angles.begin(), angles.end());
-    std::sort(positions.begin(), positions.end());
-    const size_t p90 = angles.size() * 9 / 10;
-    std::printf("5m 30deg 0.5px 有效 %zu/1000，P90 %.2fdeg %.3fm\n", angles.size(), angles[p90],
-                positions[p90]);
-    check(angles[p90] < 7 && positions[p90] < 0.23, "带噪样本误差过大");
+    for (auto *samples : {&angles, &pitches, &rolls, &positions})
+        std::sort(samples->begin(), samples->end());
+    const size_t k = angles.size() * 9 / 10;
+    std::printf("5m 30/%g/%gdeg 0.5px 有效 %zu/1000，P90 Y/P/R %.2f/%.2f/%.2fdeg %.3fm\n",
+                pitch, roll, angles.size(), angles[k], pitches[k], rolls[k], positions[k]);
+    check(angles[k] < 7 && pitches[k] < 7 && rolls[k] < 3 && positions[k] < 0.23,
+          "带噪样本误差过大");
 }
 
-void check_invalid(vision::Solver &solver)
+void check_invalid(vision::Solver &solver, double max_error)
 {
     Armor armor;
     const auto points = solver.project({0, 0, 3}, pi);
@@ -130,8 +156,10 @@ void check_invalid(vision::Solver &solver)
     solver.solve(armor);
     check(armor.solved, "有效输入解算失败");
     armor.corners[0] = armor.corners[1];
+    armor.roll = 0.1;
     solver.solve(armor);
-    check(!armor.solved && armor.xyz.isZero(0) && armor.yaw == 0.0 && armor.covariance.isZero(0),
+    check(!armor.solved && armor.pitch == 0 && armor.roll == 0 && armor.xyz.isZero(0) &&
+              armor.yaw == 0.0 && armor.covariance.isZero(0),
           "角点重合，残留上帧结果");
     armor.corners = points;
     armor.corners[0].x = std::numeric_limits<float>::quiet_NaN();
@@ -146,7 +174,9 @@ void check_invalid(vision::Solver &solver)
     solver.solve(armor);
     check(!armor.solved, "自交角点通过");
     armor.corners = points;
-    armor.corners[2].y += 20;
+    // 六自由度拟合会将单点偏差分摊到四角。保留 3px 门限下的 20px 用例，随门限扩大异常量
+    armor.corners[2].y += static_cast<float>(std::max(20.0, 6 * max_error));
+    check(vision::valid_corners(armor.corners), "异常样本应通过角点校验");
     solver.solve(armor);
     check(!armor.solved, "模型残差过大仍通过");
 }
@@ -196,14 +226,19 @@ int main(int argc, char *argv[])
 {
     if (argc != 2 && argc != 3)
     {
-        std::fprintf(stderr, "用法：geometry_test configs/auto_aim.yaml [configs/geometry_test.yaml]\n");
+        std::fprintf(stderr,
+                     "用法：geometry_test configs/auto_aim.yaml [configs/geometry_test.yaml]\n");
         return 1;
     }
     const std::string path = argv[1];
+    const auto config = YAML::LoadFile(path);
+    const double nominal_pitch_deg = config["armor_tilt_deg"].as<double>() - 90.0;
     vision::Solver solver(path);
     check_poses(solver);
-    check_noisy_pose(solver);
-    check_invalid(solver);
+    check_full_pose(solver);
+    check_noisy_pose(solver, nominal_pitch_deg, 0);
+    check_noisy_pose(solver, nominal_pitch_deg + 15.0, 20); // 相对标称姿态多后仰 15°，自转 20°
+    check_invalid(solver, config["solver_max_error_px"].as<double>());
     check_covariance(solver);
     check_lightbars(argc == 3 ? argv[2] : "configs/geometry_test.yaml");
     check(tracker_response(path, 0) > tracker_response(path, 1), "未按观测协方差调整增益");

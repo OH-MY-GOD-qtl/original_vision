@@ -42,7 +42,7 @@ void print_stats(const std::vector<double> &samples, const char *name, const cha
 struct Samples
 {
     int total = 0;
-    std::vector<double> x, y, z, distances, yaws, boards;
+    std::vector<double> x, y, z, distances, yaws, boards, pitches, rolls;
 
     static void add_angle(std::vector<double> &samples, double angle)
     {
@@ -60,6 +60,8 @@ struct Samples
             distances.push_back(armor.xyz.norm());
             add_angle(yaws, vision::angles_of(armor.xyz).x() * rad2deg);
             add_angle(boards, armor.yaw * rad2deg);
+            pitches.push_back(armor.pitch * rad2deg);
+            add_angle(rolls, armor.roll * rad2deg);
         }
         if (++total < sample_count)
             return;
@@ -71,7 +73,9 @@ struct Samples
             print_stats(z, "z", "m");
             print_stats(distances, "dist", "m");
             print_stats(yaws, "yaw", "deg");
-            print_stats(boards, "board", "deg");
+            print_stats(boards, "board_yaw", "deg");
+            print_stats(pitches, "board_pitch", "deg");
+            print_stats(rolls, "board_roll", "deg");
         }
         *this = {};
     }
@@ -87,25 +91,29 @@ void show_measurement(cv::Mat &image, const vision::Solver &solver, const vision
     const double yaw = angles.x() * rad2deg;
     const double pitch = angles.y() * rad2deg;
     const double board = armor.yaw * rad2deg;
+    const double board_pitch = armor.pitch * rad2deg;
+    const double board_roll = armor.roll * rad2deg;
 
-    // 洋红线：板面法线，指向相机方向；它和装甲板方位一致说明角度解算对
-    const Eigen::Vector3d normal = vision::direction_of(armor.yaw, 0.0);
-    const auto tail = solver.project(armor.xyz + 0.15 * normal, armor.yaw);
+    // 洋红线为板面朝外法线，沿法线自转只改变四角
+    const Eigen::Vector3d normal = vision::direction_of(armor.yaw, armor.pitch);
+    const auto tail = solver.project(armor.xyz + 0.15 * normal, armor.yaw, armor.pitch, armor.roll);
     const cv::Point2f tip = vision::center_of(tail);
     cv::line(image, center, tip, vision::color_normal, 2);
 
     cv::circle(image, center, 4, vision::color_detected, -1);
-    const std::string text =
-        cv::format("%.2fm yaw%.1f pitch%.1f board%.1f", armor.xyz.norm(), yaw, pitch, board);
+    const std::string text = cv::format("%.2fm board Y%.1f P%.1f R%.1f", armor.xyz.norm(), board,
+                                        board_pitch, board_roll);
     cv::putText(image, text, center, cv::FONT_HERSHEY_SIMPLEX, 0.8, vision::color_text, 2);
 
     const double reproj_err = solver.reproj_error(armor);
     const Eigen::Vector4d sigma = armor.covariance.diagonal().cwiseSqrt();
 
-    std::printf("#%zu %.4fm xyz(%.4f %.4f %.4f) yaw %.2f pitch %.2f board %.2f "
-                "repr %.2fpx sigma_xyz(%.4f %.4f %.4f)m sigma_board %.2fdeg\n",
+    std::printf("#%zu %.4fm xyz(%.4f %.4f %.4f) yaw %.2f pitch %.2f "
+                "board_yaw %.2f board_pitch %.2f board_roll %.2f "
+                "repr %.2fpx sigma_xyz(%.4f %.4f %.4f)m sigma_board_yaw %.2fdeg\n",
                 i, armor.xyz.norm(), armor.xyz.x(), armor.xyz.y(), armor.xyz.z(), yaw, pitch, board,
-                reproj_err, sigma.x(), sigma.y(), sigma.z(), sigma.w() * rad2deg);
+                board_pitch, board_roll, reproj_err, sigma.x(), sigma.y(), sigma.z(),
+                sigma.w() * rad2deg);
 }
 
 } // namespace
