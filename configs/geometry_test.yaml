@@ -1,0 +1,23 @@
+# 合成灯条回归，检测字段与 auto_aim.yaml 共用 Detector 的解析逻辑
+detector: classic
+opencv_threads: 1
+enemy_color: blue
+lightbar_bgr: [255, 155, 0]
+color_threshold: 120
+brightness_threshold: 80
+morph_size: 1
+min_lightbar_area: 50
+min_lightbar_ratio: 1.5
+min_height_ratio: 0.7
+max_tilt_diff_deg: 10.0
+max_center_offset: 1.0
+min_armor_ratio: 1.5
+max_armor_ratio: 3.5
+refine_radius_px: 2
+refine_min_contrast: 25
+
+# 每个回退用例只覆盖基准参数中的一项
+low_contrast_case:
+  refine_min_contrast: 255
+disabled_case:
+  refine_radius_px: 0

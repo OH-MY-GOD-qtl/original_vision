@@ -104,7 +104,7 @@ trtexec --onnx=assets/yolo/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx \
 ./build/calibration/timestamp_check configs/auto_aim.yaml  # 时间戳链路自检
 ```
 
-用仓库默认的 `classic` 配置运行离线几何回归，无需接相机或串口。覆盖灰度精修与整板回退、姿态变化、角点噪声、退化输入、协方差和跟踪增益。
+离线几何回归无需接相机或串口。合成灯条的颜色、传统检测参数和回退条件从 `configs/geometry_test.yaml` 读取。解算和跟踪读取 `configs/auto_aim.yaml`，其中的 `detector: model` 不会触发模型加载。测试覆盖灰度精修与整板回退、姿态变化、角点噪声、退化输入、协方差和跟踪增益。
 
 ```bash
 ctest --test-dir build -V -R geometry

@@ -9,6 +9,7 @@
 
 #include <Eigen/Cholesky>
 #include <opencv2/imgproc.hpp>
+#include <yaml-cpp/yaml.h>
 
 #include "angle.hpp"
 #include "detector.hpp"
@@ -30,16 +31,15 @@ void check(bool ok, const char *what)
 
 void check_lightbars(const std::string &path)
 {
+    const auto config = YAML::LoadFile(path);
+    check(config["detector"].as<std::string>() == "classic", "灯条回归配置须使用 classic");
     vision::Detector detector(path);
-    auto params = detector.params();
-    params.is_red = false;
-    params.refine_radius_px = 2;
-    params.refine_min_contrast = 25;
-    detector.set_params(params);
+    const auto base = detector.params();
 
     // 纯色矩形的真实边界在明暗像素中心之间，单侧裁切要整板回退
     cv::Mat frame = cv::Mat::zeros(80, 160, CV_8UC3);
-    const cv::Scalar color(255, 155, 0);
+    const auto bgr = config["lightbar_bgr"];
+    const cv::Scalar color(bgr[0].as<int>(), bgr[1].as<int>(), bgr[2].as<int>());
     for (const int x : {30, 110})
         cv::rectangle(frame, cv::Rect(x, 20, 7, 32), color, cv::FILLED);
     const auto fine = detector.detect(frame);
@@ -51,13 +51,14 @@ void check_lightbars(const std::string &path)
     const auto clipped = detector.detect(frame(cv::Rect(30, 0, 130, 80)));
     check(clipped.size() == 1 && clipped[0].corners[1].y == 20, "单侧越界未回退");
 
-    params.refine_min_contrast = 255;
+    auto params = base;
+    params.refine_min_contrast = config["low_contrast_case"]["refine_min_contrast"].as<double>();
     detector.set_params(params);
     const auto weak = detector.detect(frame);
     check(weak.size() == 1 && weak[0].corners[0].y == 20, "对比度不足未回退");
 
-    params.refine_min_contrast = 25;
-    params.refine_radius_px = 0;
+    params = base;
+    params.refine_radius_px = config["disabled_case"]["refine_radius_px"].as<int>();
     detector.set_params(params);
     const auto coarse = detector.detect(frame);
     check(coarse.size() == 1 && coarse[0].corners[0].y == 20, "关闭精修未保留粗角点");
@@ -130,7 +131,8 @@ void check_invalid(vision::Solver &solver)
     check(armor.solved, "有效输入解算失败");
     armor.corners[0] = armor.corners[1];
     solver.solve(armor);
-    check(!armor.solved && armor.covariance.isZero(), "角点重合，残留上帧结果");
+    check(!armor.solved && armor.xyz.isZero(0) && armor.yaw == 0.0 && armor.covariance.isZero(0),
+          "角点重合，残留上帧结果");
     armor.corners = points;
     armor.corners[0].x = std::numeric_limits<float>::quiet_NaN();
     solver.solve(armor);
@@ -192,9 +194,9 @@ double tracker_response(const std::string &path, double variance)
 
 int main(int argc, char *argv[])
 {
-    if (argc != 2)
+    if (argc != 2 && argc != 3)
     {
-        std::fprintf(stderr, "用法：geometry_test configs/auto_aim.yaml\n");
+        std::fprintf(stderr, "用法：geometry_test configs/auto_aim.yaml [configs/geometry_test.yaml]\n");
         return 1;
     }
     const std::string path = argv[1];
@@ -203,7 +205,7 @@ int main(int argc, char *argv[])
     check_noisy_pose(solver);
     check_invalid(solver);
     check_covariance(solver);
-    check_lightbars(path);
+    check_lightbars(argc == 3 ? argv[2] : "configs/geometry_test.yaml");
     check(tracker_response(path, 0) > tracker_response(path, 1), "未按观测协方差调整增益");
     return 0;
 }
