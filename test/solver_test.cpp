@@ -89,7 +89,7 @@ void show_measurement(cv::Mat &image, const vision::Solver &solver, const vision
     const double board = armor.yaw * rad2deg;
 
     // 洋红线：板面法线，指向相机方向；它和装甲板方位一致说明角度解算对
-    const Eigen::Vector3d normal(std::sin(armor.yaw), 0.0, std::cos(armor.yaw));
+    const Eigen::Vector3d normal = vision::direction_of(armor.yaw, 0.0);
     const auto tail = solver.project(armor.xyz + 0.15 * normal, armor.yaw);
     const cv::Point2f tip = vision::center_of(tail);
     cv::line(image, center, tip, vision::color_normal, 2);

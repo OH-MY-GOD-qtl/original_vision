@@ -101,7 +101,7 @@ bool Solver::initial_pose(const Armor &armor, Eigen::Vector4d &state) const
             continue;
         best = world(1, 1);
         state.head<3>() = camera_to_world_ * Eigen::Vector3d(t.val);
-        state(3) = std::atan2(-world(0, 2), -world(2, 2)); // 模型 +z 向内
+        state(3) = angles_of(-world.col(2)).x(); // 模型 +z 向内，取反得到朝外法线
     }
     return best > 0 && state.allFinite();
 }
@@ -109,6 +109,8 @@ bool Solver::initial_pose(const Armor &armor, Eigen::Vector4d &state) const
 void Solver::solve(Armor &armor) const
 {
     armor.solved = false;
+    armor.xyz.setZero();
+    armor.yaw = 0.0;
     armor.covariance.setZero();
     if (!valid_corners(armor.corners))
         return;
