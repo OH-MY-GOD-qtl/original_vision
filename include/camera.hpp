@@ -5,15 +5,10 @@
 
 #include <opencv2/core.hpp>
 
+#include "frame.hpp"
+
 namespace vision
 {
-
-// 一帧：图像与曝光中点时刻绑在一起，不会配错
-struct Frame
-{
-    cv::Mat img;
-    std::chrono::steady_clock::time_point timestamp;
-};
 
 // 海康相机：构造即打开、取流、对时，析构自动释放
 class Camera

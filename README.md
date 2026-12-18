@@ -28,10 +28,10 @@
 ## 2 数据流
 
 ```
-Camera ──Frame{img, t}──► Detector ──Armor──► Solver ──► Tracker ──Target──► Aimer ──Command──► Gimbal
+Camera ──Frame{img, timestamp}──► Detector ──Armor──► Solver ──► Tracker ──Target──► Aimer ──Command──► Gimbal
 ```
 
-- `Frame.t` 是**曝光中点**，从相机一路传到跟踪，全链路不调用 `now()`
+- `Frame.timestamp` 是**曝光中点**，从相机一路传到跟踪，处理过程中保留原帧时刻
 - `Detector` 按 `detector` 配置把帧转发给 `Yolo` 或走色差法，出口都是 `std::vector<Armor>`
 - 云台姿态（相机光轴的世界 yaw/pitch）由 `Gimbal` 从串口回传，`Solver` 按帧时刻插值取姿态
 - 只有 `apps/auto_aim` 与 `test/auto_aim_test` 下发指令；其余测试与标定工具只读
@@ -148,10 +148,11 @@ vision-engineering-lessons.md  工程经验笔记
 
 ### 3.6 相机模块
 
+- `Camera` 和 `Camera2` 各自负责开流、取帧、重连和对时。两者只共享 `include/frame.hpp` 中的 `Frame`，每次 `read()` 成功返回一张 BGR 图及其曝光中点时刻
 - 像素格式固定 `BayerRG8`，用 `COLOR_BayerRG2RGB`（本机相位与 OpenCV 命名相反，换 `BayerRG2BGR` 红蓝互换）
 - `image_flip: 180` 取流后转 180°（在转码之后翻，不能翻 `bayer_`），下游按正装处理，约 1ms/帧
-- 首次打开失败直接抛异常；运行时单次取帧超时 500ms，无数据/超时/残帧/像素格式不符立即在原管线重试一次，仍失败或设备掉线、USB 读写错误时，`read()` 释放旧句柄，每 100ms 按首次序列号重试打开（只认原相机），重下发曝光/增益并重跑 100 帧预热对时；参数不支持等不可重试错误直接抛给调用方
-- 曝光时长每次开流后从设备读回 `ExposureTime`（不是配置值），曝光中点用读回值算
+- 海康首次打开失败直接抛异常。运行时单次取帧等 500ms，超时、残帧或图像尺寸信息异常时在原管线上重试一次。连续两次取不到有效帧或发生设备断开、USB 读写错误时，释放旧句柄，等 100ms 后按原序列号重开并重新配置。像素格式不符、参数不支持等错误直接抛给调用方
+- 海康每次开流前下发曝光和增益，读回实际 `ExposureTime`。开流后用 100 个有效帧预热对时，按读回的曝光时长计算曝光中点
 - 用 `camera_test` 验证重连：画面正常后拔下海康相机，看到“正在重连”再插回同一台，确认出现“已恢复取流”、画面继续刷新且帧率恢复；等待重连时预览线程无法处理 `q`，可用 `Ctrl+C` 退出
 - 先 `memcpy` 进 `bayer_`（0.25ms）→ `FreeImageBuffer` → `cvtColor`：Orin 上 Bayer→RGB 长尾 9~13ms，占着 SDK 缓冲会丢帧
 - `~Camera` 只 close 自己句柄，不调 `MV_CC_Finalize()`（会拆掉同进程其它实例）
@@ -159,6 +160,7 @@ vision-engineering-lessons.md  工程经验笔记
 - `Camera2`（D435 彩色）：彩色流默认档只有 30fps，显式开 640×480 BGR8@60 直出（与 `Camera` 输出同序，免转码）
 - D435 曝光 `d435_exposure_ms`：0 自动、>0 手动，代码里乘 10（SDK 单位 0.1ms）；开流后显式重设全局时间/白平衡/自动曝光（设备选项跨进程保留），手动曝光超过帧周期实际会掉帧
 - D435 时间戳用 global 域 `get_timestamp()`（读出开始，主机系统时钟 ms）减 `FRAME_TIMESTAMP - SENSOR_TIMESTAMP` 得曝光中点，每次开流都重新记录系统时钟与 steady_clock 的零点差
+- D435 跳过全局时间尚未就绪或缺少任一时间戳元数据的帧。连续收到这类帧达到 1 秒时，`read()` 抛出时间戳异常。只有时间戳有效才拷贝图像，拷贝时保留源图和目标图各自的行跨度
 - D435 首次打开失败会抛异常。运行时队列只留最新一帧，单次超时再等一次。连续两次各等 500ms 仍无帧，或遇到设备断开、底层 I/O 异常时，`read()` 释放旧管线和队列，等 100ms 后按原序列号重试开流，重新下发相机参数。SDK 开流本身也可能等待设备，`read()` 会阻塞到恢复取流或遇到无法重试的错误
 - 用 `camera2_test` 验证重连时，等画面正常后拔下 D435，看到“正在重连”再插回同一台。确认出现“已恢复取流”、画面继续刷新且帧率恢复。等待重连时预览线程无法处理 `q`，可用 `Ctrl+C` 退出
 

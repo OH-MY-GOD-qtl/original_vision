@@ -4,14 +4,12 @@
 #include <memory>
 #include <string>
 
-#include <opencv2/core.hpp>
-
-#include "camera.hpp"
+#include "frame.hpp"
 
 namespace vision
 {
 
-// D435 彩色相机：构造即打开、取流，析构自动释放；输出与 Camera 同序的 BGR 图
+// D435 彩色相机：构造即打开、取流，析构自动释放
 class Camera2
 {
   public:

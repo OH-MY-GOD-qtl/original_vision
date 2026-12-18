@@ -26,7 +26,8 @@ struct RetryableCameraError : std::runtime_error
 // 偶发超时或残帧：在原管线上立即重试一次
 bool transient(unsigned code)
 {
-    return code == MV_E_NODATA || code == MV_E_TIMEOUT || code == MV_E_ABNORMAL_IMAGE;
+    return code == MV_E_NODATA || code == MV_E_TIMEOUT || code == MV_E_ABNORMAL_IMAGE ||
+           code == MV_E_IMAGE_HEIGHT || code == MV_E_IMAGE_INFO_INVALID;
 }
 
 // 设备或传输故障：关掉旧句柄再重连
@@ -128,17 +129,13 @@ ImageBuffer grab_buffer(void *handle)
     throw RetryableCameraError("GetImageBuffer 连续残帧");
 }
 
-// 设备时间戳：高 32 位拼低 32 位，单位 10ns，标记曝光开始
-unsigned long long device_time(const MV_FRAME_OUT &frame)
+// 曝光开始的设备时间戳，高低 32 位拼接，每个计数为 10ns
+std::chrono::nanoseconds device_time(const MV_FRAME_OUT &frame)
 {
-    return (static_cast<unsigned long long>(frame.stFrameInfo.nDevTimeStampHigh) << 32) |
-           frame.stFrameInfo.nDevTimeStampLow;
-}
-
-// 设备时间戳（10ns 计数）转成时长
-std::chrono::nanoseconds ticks(unsigned long long dev)
-{
-    return std::chrono::nanoseconds(static_cast<long long>(dev) * 10);
+    const auto &info = frame.stFrameInfo;
+    const auto ticks = (static_cast<unsigned long long>(info.nDevTimeStampHigh) << 32) |
+                       info.nDevTimeStampLow;
+    return std::chrono::nanoseconds(ticks * 10);
 }
 
 // 枚举后按序列号挑设备；首次打开记录序列号，之后只认同一台
@@ -262,7 +259,7 @@ void Camera::anchor_clock()
     {
         const ImageBuffer buffer = grab_buffer(handle);
         const auto now = std::chrono::steady_clock::now();
-        const auto epoch = now - ticks(device_time(buffer.raw)); // 这一帧算出来的设备零点
+        const auto epoch = now - device_time(buffer.raw); // 这一帧算出来的设备零点
 
         if (epoch < anchor)
             anchor = epoch;
@@ -284,7 +281,7 @@ void Camera::grab(Frame &frame)
             const auto &info = buffer.raw.stFrameInfo;
             bayer_.create(info.nHeight, info.nWidth, CV_8U); // 尺寸不变就复用
             std::memcpy(bayer_.data, buffer.raw.pBufAddr, size_t(info.nWidth) * info.nHeight);
-            frame.timestamp = host_epoch + ticks(device_time(buffer.raw)) + exposure_half;
+            frame.timestamp = host_epoch + device_time(buffer.raw) + exposure_half;
             break; // 离开作用域就归还 SDK 缓冲，转码放在后面
         }
         catch (const RetryableCameraError &e)

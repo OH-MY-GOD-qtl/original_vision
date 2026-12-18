@@ -1,7 +1,9 @@
 #include "camera2.hpp"
 
+#include <cmath>
 #include <cstdio>
-#include <cstring>
+#include <optional>
+#include <stdexcept>
 #include <thread>
 #include <utility>
 
@@ -15,11 +17,8 @@ namespace
 bool retryable(const rs2::error &e, bool opening)
 {
     const auto type = e.get_type();
-    if (type == RS2_EXCEPTION_TYPE_CAMERA_DISCONNECTED || type == RS2_EXCEPTION_TYPE_BACKEND ||
-        type == RS2_EXCEPTION_TYPE_IO)
-        return true;
-    // 重新开流时找不到设备可能报 UNKNOWN；读帧时的未知错误保留给调用方
-    return opening && type == RS2_EXCEPTION_TYPE_UNKNOWN;
+    return type == RS2_EXCEPTION_TYPE_CAMERA_DISCONNECTED || type == RS2_EXCEPTION_TYPE_BACKEND ||
+           type == RS2_EXCEPTION_TYPE_IO || (opening && type == RS2_EXCEPTION_TYPE_UNKNOWN);
 }
 
 // 流配置：按序列号锁定设备；默认彩色档只有 30fps，显式开 640×480 BGR8@60 直出
@@ -35,13 +34,10 @@ void configure_sensor(const rs2::sensor &sensor, double exposure_ms)
 {
     sensor.set_option(RS2_OPTION_GLOBAL_TIME_ENABLED, 1); // 帧戳用主机系统时钟
     sensor.set_option(RS2_OPTION_ENABLE_AUTO_WHITE_BALANCE, 1);
-    if (exposure_ms > 0)
-    {
-        sensor.set_option(RS2_OPTION_ENABLE_AUTO_EXPOSURE, 0);
+    const bool manual = exposure_ms > 0;
+    sensor.set_option(RS2_OPTION_ENABLE_AUTO_EXPOSURE, !manual);
+    if (manual)
         sensor.set_option(RS2_OPTION_EXPOSURE, exposure_ms * 10.0); // 配置为 ms，SDK 为 0.1ms
-    }
-    else
-        sensor.set_option(RS2_OPTION_ENABLE_AUTO_EXPOSURE, 1);
 }
 
 // 系统时钟零点到 steady_clock 的差，开流时记一次
@@ -63,22 +59,28 @@ rs2::frameset wait_frames(rs2::frame_queue &queue)
     return frames;
 }
 
-// BGR8 与 Camera 的 BayerRG2RGB 输出同序，直接拷进 img（尺寸不变就复用）
+// 只读借用 SDK 的 BGR8 缓冲，copyTo 按源图和目标图各自的行跨度拷贝
 void copy_image(const rs2::video_frame &color, cv::Mat &img)
 {
-    const int width = color.get_width();
-    const int height = color.get_height();
-    img.create(height, width, CV_8UC3);
-    std::memcpy(img.data, color.get_data(), size_t(width) * height * 3);
+    const cv::Mat view(color.get_height(), color.get_width(), CV_8UC3,
+                       const_cast<void *>(color.get_data()), color.get_stride_in_bytes());
+    view.copyTo(img);
 }
 
-// 曝光中点时刻：get_timestamp 是读出开始（全局时间域，系统时钟 ms），SENSOR_TIMESTAMP 是曝光中点
-std::chrono::steady_clock::time_point exposure_mid(const rs2::video_frame &color,
-                                                   std::chrono::nanoseconds epoch_offset)
+// 只有全局时间域的读出时刻和两个设备时间戳都可用，才能换算曝光中点
+std::optional<std::chrono::steady_clock::time_point>
+exposure_mid(const rs2::video_frame &color, std::chrono::nanoseconds epoch_offset)
 {
+    if (color.get_frame_timestamp_domain() != RS2_TIMESTAMP_DOMAIN_GLOBAL_TIME ||
+        !color.supports_frame_metadata(RS2_FRAME_METADATA_FRAME_TIMESTAMP) ||
+        !color.supports_frame_metadata(RS2_FRAME_METADATA_SENSOR_TIMESTAMP))
+        return std::nullopt;
+
     const long long frame_us = color.get_frame_metadata(RS2_FRAME_METADATA_FRAME_TIMESTAMP);
     const long long sensor_us = color.get_frame_metadata(RS2_FRAME_METADATA_SENSOR_TIMESTAMP);
     const double mid_ms = color.get_timestamp() - (frame_us - sensor_us) / 1000.0;
+    if (!std::isfinite(mid_ms) || mid_ms <= 0)
+        return std::nullopt;
 
     // 系统时钟毫秒 → steady_clock，时间戳跟着数据走
     const auto since_sys_epoch = std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -157,16 +159,26 @@ void Camera2::read(Frame &frame)
 
 bool Camera2::read_frame(Frame &frame)
 {
-    const rs2::frameset frames = wait_frames(stream_->queue);
-    if (!frames)
-        return false;
-    const rs2::video_frame color = frames.get_color_frame();
-    if (!color)
-        return false;
+    // 刚开流时全局时间可能还没就绪。跳过这些帧，持续缺失时明确报错
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    do
+    {
+        const rs2::frameset frames = wait_frames(stream_->queue);
+        if (!frames)
+            return false;
+        const rs2::video_frame color = frames.get_color_frame();
+        if (!color)
+            return false;
 
-    copy_image(color, frame.img);
-    frame.timestamp = exposure_mid(color, epoch_offset_);
-    return true;
+        const auto timestamp = exposure_mid(color, epoch_offset_);
+        if (!timestamp)
+            continue;
+        copy_image(color, frame.img);
+        frame.timestamp = *timestamp;
+        return true;
+    } while (std::chrono::steady_clock::now() < deadline);
+
+    throw std::runtime_error("D435 持续无法获取曝光中点，请检查全局时间和帧元数据");
 }
 
 } // namespace vision
