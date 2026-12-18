@@ -17,6 +17,8 @@ struct Armor
     bool alive = true;                             // 是否存活；传统检测恒为 true
     Eigen::Vector3d xyz = Eigen::Vector3d::Zero(); // 世界系坐标，solved 为 true 时有效
     double yaw = 0.0;                              // 板面法线的世界系偏航角，rad，正为向右
+    double pitch = 0.0;                           // 板面朝外法线的世界系仰角，rad，正为向上
+    double roll = 0.0;                            // 绕板面向内法线的自转，rad，正面看顺时针为正
     bool solved = false;                          // Solver 解算成功才置 true
     Eigen::Matrix4d covariance = Eigen::Matrix4d::Zero(); // 世界系 [x,y,z,yaw] 测量协方差，m、rad
 };

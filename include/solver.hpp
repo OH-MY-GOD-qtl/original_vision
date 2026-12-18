@@ -22,26 +22,42 @@ class Solver
 
     void set_attitude(double yaw, double pitch); // 曝光时刻云台的世界 yaw / pitch，rad
 
-    void solve(Armor &armor) const; // 成功填 xyz、板面 yaw 与协方差，失败清除 solved
+    void solve(Armor &armor) const; // 成功填六自由度位姿与四维观测协方差，失败清除 solved
 
-    // 世界系 → 像素：把装甲板四角按 yaw 转到实际朝向再投回图像，与优化共用同一投影
+    // 跟踪结果只有 yaw，按标称倾角和零 roll 投影
     std::array<cv::Point2f, 4> project(const Eigen::Vector3d &xyz, double yaw) const;
 
-    // 同上，但直接给模型系 → 世界系的旋转，用于带上完整姿态（含 roll 与额外 pitch）
+    // 保留原矩阵接口：rotation 作用于已带标称倾角的模型
     std::array<cv::Point2f, 4> project(const Eigen::Vector3d &xyz,
                                        const Eigen::Matrix3d &rotation) const;
 
-    // 解算结果按 yaw 重建回去，与检测角点的最大像素偏差，只给测试工具观察
+    // 完整板面姿态，pitch 为绝对仰角，内部不再叠加标称倾角
+    std::array<cv::Point2f, 4> project(const Eigen::Vector3d &xyz, double yaw, double pitch,
+                                       double roll) const;
+
+    // 按解算出的完整位姿重建四角，返回最大像素偏差
     double reproj_error(const Armor &armor) const;
 
   private:
-    // 模型已含安装倾角，状态只保留世界系板心与绕竖直轴的转角
-    bool initial_pose(const Armor &armor, Eigen::Vector4d &state) const;
-    bool refine(const Armor &armor, Eigen::Vector4d &state, Eigen::Matrix4d &covariance) const;
+    using Pose = Eigen::Matrix<double, 6, 1>; // 世界系 [x,y,z,yaw,pitch,roll]
+    using Residual = Eigen::Matrix<double, 8, 1>;
+    using Jacobian = Eigen::Matrix<double, 8, 6>;
+    struct Fit
+    {
+        Pose pose;
+        double cost; // 四个角点的像素残差平方和
+        Eigen::Matrix4d covariance; // 边缘化 pitch、roll 后的观测协方差
+    };
+
+    bool linearize(const Armor &armor, const Pose &pose, Residual &residual, Jacobian &J) const;
+    bool refine(const Armor &armor, Fit &fit) const;
+    bool prefer(const Fit &candidate, const Fit &best) const;
     std::vector<cv::Point2d> project_points(const Eigen::Vector3d &xyz,
                                             const Eigen::Matrix3d &rotation,
                                             cv::Mat *jacobian) const;
 
+    double nominal_pitch_; // 安装倾角只给双解选择与跟踪可视化使用，rad
+    double pitch_sigma_;   // 选解时的俯仰先验标准差，rad
     double corner_sigma_; // 单个像素分量的测量标准差，px
     double max_error_;    // 最差角点允许的重投影误差，px
     cv::Mat camera_matrix_;          // 3×3 内参，像素

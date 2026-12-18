@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <stdexcept>
 
 #include <opencv2/calib3d.hpp>
@@ -12,18 +13,14 @@
 namespace
 {
 
-// 灯条中轴线四端点，单位 m，左上 右上 右下 左下。竖直板为 90°，上边缘后仰为正
+// 以板心为原点，四个灯条端点在 z=0 平面。所有转动由位姿表达
 std::vector<cv::Point3d> model_points(const YAML::Node &yaml)
 {
     const double x = yaml["lightbar_gap"].as<double>() / 2000.0;
-    const double h = yaml["lightbar_length"].as<double>() / 2000.0;
-    const double tilt = (yaml["armor_tilt_deg"].as<double>() - 90.0) * vision::deg2rad;
-    const double y = h * std::cos(tilt);
-    const double z = h * std::sin(tilt);
-    if (!(x > 0 && h > 0 && std::abs(tilt) < vision::pi / 2 && std::isfinite(x) &&
-          std::isfinite(h)))
-        throw std::invalid_argument("灯条间距、长度和竖直投影必须为正");
-    return {{-x, -y, z}, {x, -y, z}, {x, y, -z}, {-x, y, -z}};
+    const double y = yaml["lightbar_length"].as<double>() / 2000.0;
+    if (!(x > 0 && y > 0 && std::isfinite(x) && std::isfinite(y)))
+        throw std::invalid_argument("灯条间距和长度必须为正且有限");
+    return {{-x, -y, 0}, {x, -y, 0}, {x, y, 0}, {-x, y, 0}};
 }
 
 Eigen::Vector3d offset_m(const YAML::Node &node)
@@ -45,6 +42,10 @@ Solver::Solver(const std::string &config_path)
     camera_matrix_ = cv::Mat(3, 3, CV_64F, k.data()).clone();
     distort_coeffs_ = cv::Mat(d, true);
     model_ = model_points(yaml);
+    nominal_pitch_ = (yaml["armor_tilt_deg"].as<double>() - 90.0) * deg2rad;
+    pitch_sigma_ = yaml["solver_pitch_sigma_deg"].as<double>() * deg2rad;
+    if (!(std::abs(nominal_pitch_) < pi / 2 && pitch_sigma_ > 0 && std::isfinite(pitch_sigma_)))
+        throw std::invalid_argument("标称倾角应在 0~180° 之间，倾角标准差必须为正且有限");
     corner_sigma_ = yaml["solver_corner_sigma_px"].as<double>();
     max_error_ = yaml["solver_max_error_px"].as<double>();
     if (!(corner_sigma_ > 0 && max_error_ > 0 && std::isfinite(corner_sigma_) &&
@@ -72,57 +73,60 @@ void Solver::set_attitude(double yaw, double pitch)
     camera_to_world_.translation() = outer * (inner * t_camera2gimbal_ + t_pitch_axis_);
 }
 
-bool Solver::initial_pose(const Armor &armor, Eigen::Vector4d &state) const
+// 两支各自拟合后才用标称倾角消歧。用较好解的残差估计噪声，上限为配置值。
+// 近乎无噪声时由重投影决定，避免先验覆盖清晰的透视信息。
+bool Solver::prefer(const Fit &candidate, const Fit &best) const
 {
-    const std::vector<cv::Point2d> pixels(armor.corners.begin(), armor.corners.end());
-    std::vector<cv::Vec3d> rotations, translations;
-    cv::solvePnPGeneric(model_, pixels, camera_matrix_, distort_coeffs_, rotations, translations,
-                        false, cv::SOLVEPNP_IPPE);
-
-    // 倾角已写入模型点，理想的模型系 → 世界系只剩绕 y 轴旋转。
-    // 双解都能贴合像素时，取模型 +y 与世界向下方向最一致的一支。
-    double best = 0.0;
-    for (size_t i = 0; i < rotations.size(); ++i)
+    const double variance =
+        std::min(corner_sigma_ * corner_sigma_, std::min(candidate.cost, best.cost) / 2);
+    const auto score = [&](const Fit &fit)
     {
-        if (!cv::checkRange(rotations[i]) || !cv::checkRange(translations[i]))
-            continue;
-        cv::Matx33d rotation;
-        cv::Rodrigues(rotations[i], rotation);
-        const auto &t = translations[i];
-        const auto visible = [&](const cv::Point3d &p)
-        { return (rotation * cv::Vec3d(p.x, p.y, p.z))[2] + t[2] > 0; };
-        if (!std::all_of(model_.begin(), model_.end(), visible))
-            continue;
-
-        Eigen::Matrix3d camera_rotation;
-        cv::cv2eigen(rotation, camera_rotation);
-        const Eigen::Matrix3d world = camera_to_world_.linear() * camera_rotation;
-        if (!world.allFinite() || world(1, 1) <= best)
-            continue;
-        best = world(1, 1);
-        state.head<3>() = camera_to_world_ * Eigen::Vector3d(t.val);
-        state(3) = angles_of(-world.col(2)).x(); // 模型 +z 向内，取反得到朝外法线
-    }
-    return best > 0 && state.allFinite();
+        const double deviation = (fit.pose(4) - nominal_pitch_) / pitch_sigma_;
+        return fit.cost + variance * deviation * deviation;
+    };
+    return score(candidate) < score(best);
 }
 
 void Solver::solve(Armor &armor) const
 {
     armor.solved = false;
     armor.xyz.setZero();
-    armor.yaw = 0.0;
+    armor.yaw = armor.pitch = armor.roll = 0.0;
     armor.covariance.setZero();
     if (!valid_corners(armor.corners))
         return;
 
-    Eigen::Vector4d state;
-    Eigen::Matrix4d covariance;
-    if (!initial_pose(armor, state) || !refine(armor, state, covariance))
+    const std::vector<cv::Point2d> pixels(armor.corners.begin(), armor.corners.end());
+    std::vector<cv::Vec3d> rotations, translations;
+    cv::solvePnPGeneric(model_, pixels, camera_matrix_, distort_coeffs_, rotations, translations,
+                        false, cv::SOLVEPNP_IPPE);
+
+    std::optional<Fit> best;
+    for (size_t i = 0; i < rotations.size(); ++i)
+    {
+        if (!cv::checkRange(rotations[i]) || !cv::checkRange(translations[i]))
+            continue;
+        cv::Matx33d rotation;
+        cv::Rodrigues(rotations[i], rotation);
+        Eigen::Matrix3d camera_rotation;
+        cv::cv2eigen(rotation, camera_rotation);
+
+        Fit candidate;
+        candidate.pose.head<3>() = camera_to_world_ * Eigen::Vector3d(translations[i].val);
+        candidate.pose.tail<3>() = plate_angles(camera_to_world_.linear() * camera_rotation);
+        if (!candidate.pose.allFinite() || !refine(armor, candidate))
+            continue;
+        if (!best || prefer(candidate, *best))
+            best = candidate;
+    }
+    if (!best)
         return;
 
-    armor.xyz = state.head<3>();
-    armor.yaw = std::remainder(state(3), 2 * pi);
-    armor.covariance = covariance;
+    armor.xyz = best->pose.head<3>();
+    armor.yaw = std::remainder(best->pose(3), 2 * pi);
+    armor.pitch = best->pose(4);
+    armor.roll = std::remainder(best->pose(5), 2 * pi);
+    armor.covariance = best->covariance;
     armor.solved = true;
 }
 

@@ -8,6 +8,18 @@
 #include <Eigen/Cholesky>
 #include <opencv2/calib3d.hpp>
 
+namespace
+{
+
+std::array<cv::Point2f, 4> corners_of(const std::vector<cv::Point2d> &pixels)
+{
+    std::array<cv::Point2f, 4> corners;
+    std::copy(pixels.begin(), pixels.end(), corners.begin());
+    return corners;
+}
+
+} // namespace
+
 namespace vision
 {
 
@@ -41,75 +53,91 @@ std::vector<cv::Point2d> Solver::project_points(const Eigen::Vector3d &xyz,
 
 std::array<cv::Point2f, 4> Solver::project(const Eigen::Vector3d &xyz, double yaw) const
 {
-    return project(xyz, plate_rotation(yaw));
+    return project(xyz, yaw, nominal_pitch_, 0.0);
 }
 
 std::array<cv::Point2f, 4> Solver::project(const Eigen::Vector3d &xyz,
                                            const Eigen::Matrix3d &rotation) const
 {
-    const auto pixels = project_points(xyz, rotation, nullptr);
-    std::array<cv::Point2f, 4> corners;
-    std::copy(pixels.begin(), pixels.end(), corners.begin());
-    return corners;
+    const Eigen::AngleAxisd tilt(-nominal_pitch_, Eigen::Vector3d::UnitX());
+    return corners_of(project_points(xyz, rotation * tilt, nullptr));
+}
+
+std::array<cv::Point2f, 4> Solver::project(const Eigen::Vector3d &xyz, double yaw, double pitch,
+                                           double roll) const
+{
+    return corners_of(project_points(xyz, plate_rotation(yaw, pitch, roll), nullptr));
 }
 
 double Solver::reproj_error(const Armor &armor) const
 {
-    const auto pixels = project(armor.xyz, armor.yaw);
+    const auto pixels = project(armor.xyz, armor.yaw, armor.pitch, armor.roll);
     double error = 0.0;
     for (size_t i = 0; i < pixels.size(); ++i)
         error = std::max(error, cv::norm(pixels[i] - armor.corners[i]));
     return error;
 }
 
-// Gauss-Newton，八个像素分量拟合世界系 [x,y,z,yaw]。只接受代价下降的步
-bool Solver::refine(const Armor &armor, Eigen::Vector4d &state, Eigen::Matrix4d &covariance) const
+// OpenCV 平移三列即像素对相机系点的导数。转到世界系后，角度列用转轴叉乘力臂
+bool Solver::linearize(const Armor &armor, const Pose &pose, Residual &residual, Jacobian &J) const
+{
+    if (!pose.allFinite() || std::abs(pose(4)) >= pi / 2)
+        return false; // 法线竖直时 yaw 与 roll 不可分
+    const Eigen::Matrix3d rotation = plate_rotation(pose(3), pose(4), pose(5));
+    cv::Mat jacobian;
+    const auto pixels = project_points(pose.head<3>(), rotation, &jacobian);
+    if (pixels.empty())
+        return false;
+
+    const Eigen::Vector3d pitch_axis = -plate_rotation(pose(3)).col(0);
+    for (int i = 0; i < 4; ++i)
+    {
+        const auto delta = cv::Point2d(armor.corners[i]) - pixels[i];
+        residual.segment<2>(2 * i) << delta.x, delta.y;
+        const auto &p = model_[i];
+        const Eigen::Vector3d offset = rotation * Eigen::Vector3d(p.x, p.y, p.z);
+        Eigen::Matrix3d tangents;
+        tangents.col(0) = Eigen::Vector3d::UnitY().cross(offset);
+        tangents.col(1) = pitch_axis.cross(offset);
+        tangents.col(2) = rotation.col(2).cross(offset);
+        for (int row : {2 * i, 2 * i + 1})
+        {
+            const Eigen::Map<const Eigen::RowVector3d> d(jacobian.ptr<double>(row) + 3);
+            J.row(row).head<3>() = d * camera_to_world_.linear().transpose();
+            J.row(row).tail<3>() = J.row(row).head<3>() * tangents;
+        }
+    }
+    return residual.allFinite() && J.allFinite();
+}
+
+// Gauss-Newton 只接受代价下降的步，倾角先验不参与拟合
+bool Solver::refine(const Armor &armor, Fit &fit) const
 {
     constexpr int max_iterations = 8;
-    double best_cost = std::numeric_limits<double>::infinity();
-    double worst = best_cost;
-    Eigen::Vector4d trial = state;
-    Eigen::LDLT<Eigen::Matrix4d> factor;
+    using Hessian = Eigen::Matrix<double, 6, 6>;
+    Eigen::LDLT<Hessian> factor;
+    Pose trial = fit.pose;
+    fit.cost = std::numeric_limits<double>::infinity();
+    double worst = fit.cost;
     for (int iteration = 0; iteration < max_iterations; ++iteration)
     {
-        const Eigen::Matrix3d rotation = plate_rotation(trial(3));
-        cv::Mat jacobian;
-        const auto pixels = project_points(trial.head<3>(), rotation, &jacobian);
-        if (pixels.empty())
+        Residual residual;
+        Jacobian J;
+        if (!linearize(armor, trial, residual, J))
             break;
-
-        double max_distance = 0.0;
-        Eigen::Matrix<double, 8, 1> residual;
-        Eigen::Matrix<double, 8, 4> J;
-        for (int i = 0; i < 4; ++i)
-        {
-            const auto &p = model_[i];
-            const Eigen::Vector3d offset = rotation * Eigen::Vector3d(p.x, p.y, p.z);
-            const Eigen::Vector3d tangent = Eigen::Vector3d::UnitY().cross(offset);
-            const auto delta = cv::Point2d(armor.corners[i]) - pixels[i];
-            residual.segment<2>(2 * i) << delta.x, delta.y;
-            max_distance = std::max(max_distance, cv::norm(delta));
-
-            // OpenCV 平移三列即像素对相机系点的导数，右乘世界到相机的旋转
-            for (int row : {2 * i, 2 * i + 1})
-            {
-                const Eigen::Map<const Eigen::RowVector3d> d(jacobian.ptr<double>(row) + 3);
-                J.row(row).head<3>() = d * camera_to_world_.linear().transpose();
-                J(row, 3) = J.row(row).head<3>().dot(tangent);
-            }
-        }
 
         const double cost = residual.squaredNorm();
-        if (!(cost < best_cost) || !J.allFinite())
+        if (!(cost < fit.cost))
             break;
-        state = trial;
-        best_cost = cost;
-        worst = max_distance;
+        fit.pose = trial;
+        fit.cost = cost;
+        const Eigen::Map<const Eigen::Matrix<double, 2, 4>> errors(residual.data());
+        worst = errors.colwise().norm().maxCoeff();
         factor.compute(J.transpose() * J);
         if (factor.info() != Eigen::Success || !factor.isPositive() ||
             factor.rcond() <= std::numeric_limits<double>::epsilon())
             return false;
-        const Eigen::Vector4d step = factor.solve(J.transpose() * residual);
+        const Pose step = factor.solve(J.transpose() * residual);
         if (!step.allFinite())
             return false;
         if (step.norm() <= 1e-9)
@@ -119,9 +147,10 @@ bool Solver::refine(const Armor &armor, Eigen::Vector4d &state, Eigen::Matrix4d 
 
     if (worst > max_error_)
         return false;
-    // 8 个分量减 4 个自由度，拟合残差过大时上调像素方差
-    const double variance = std::max(corner_sigma_ * corner_sigma_, best_cost / 4);
-    covariance = factor.solve(Eigen::Matrix4d::Identity()) * variance;
+    // 8 个像素分量减 6 个自由度。先解完整信息矩阵，再取四维边缘协方差
+    const double variance = std::max(corner_sigma_ * corner_sigma_, fit.cost / 2);
+    const Hessian covariance = factor.solve(Hessian::Identity()) * variance;
+    fit.covariance = covariance.topLeftCorner<4, 4>();
     return covariance.allFinite();
 }
 

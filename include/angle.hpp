@@ -33,4 +33,18 @@ inline Eigen::Matrix3d plate_rotation(double yaw)
     return turn.toRotationMatrix();
 }
 
+// 以竖直板为零俯仰。roll 绕板自身 +z 转，不改变朝外法线 -R.col(2)
+inline Eigen::Matrix3d plate_rotation(double yaw, double pitch, double roll)
+{
+    return plate_rotation(yaw) * Eigen::AngleAxisd(-pitch, Eigen::Vector3d::UnitX()) *
+           Eigen::AngleAxisd(roll, Eigen::Vector3d::UnitZ());
+}
+
+// 板面法线给出 yaw、pitch。旋转矩阵第二行前两项为 cos(pitch) 乘 sin、cos(roll)
+inline Eigen::Vector3d plate_angles(const Eigen::Matrix3d &rotation)
+{
+    const auto angles = angles_of(-rotation.col(2));
+    return {angles.x(), angles.y(), std::atan2(rotation(1, 0), rotation(1, 1))};
+}
+
 } // namespace vision
