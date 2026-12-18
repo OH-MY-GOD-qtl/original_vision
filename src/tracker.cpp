@@ -2,7 +2,7 @@
 
 #include <cmath>
 
-#include <Eigen/LU> // 3x3 求逆的实现在这里
+#include <Eigen/Cholesky>
 #include <yaml-cpp/yaml.h>
 
 namespace vision
@@ -167,8 +167,10 @@ void Tracker::update(const Armor &armor)
     H(2, 8) = -radius_ * s;
     H(3, 8) = 1.0;
 
-    Eigen::Matrix4d R = Eigen::Matrix4d::Zero();
-    R.diagonal() << measure_noise_, measure_noise_, measure_noise_, yaw_noise_;
+    // 几何测量协方差已经在世界系，另加模型与安装误差的方差下限
+    Eigen::Matrix4d R = armor.covariance;
+    R.diagonal().head<3>().array() += measure_noise_;
+    R(3, 3) += yaw_noise_;
 
     Eigen::Vector4d z;
     z << armor.xyz, yaw;
@@ -177,10 +179,11 @@ void Tracker::update(const Armor &armor)
     h << current().armor(0.0), x_(8);
 
     const Eigen::Matrix4d S = H * P_ * H.transpose() + R;
-    const Eigen::Matrix<double, 10, 4> K = P_ * H.transpose() * S.inverse();
+    const Eigen::Matrix<double, 10, 4> K = S.ldlt().solve(H * P_).transpose();
 
     x_ += K * (z - h);
-    P_ = (Covariance::Identity() - K * H) * P_;
+    const Covariance A = Covariance::Identity() - K * H;
+    P_ = A * P_ * A.transpose() + K * R * K.transpose(); // Joseph 形式，保留对称性
 }
 
 } // namespace vision

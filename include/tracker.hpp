@@ -39,8 +39,8 @@ class Tracker
 
     double process_noise_;  // 竖直方向每帧加速度方差，越大越信观测
     double jerk_noise_;     // 水平加加速度谱密度，越大越跟得上机动
-    double measure_noise_;  // 观测噪声方差，m²
-    double yaw_noise_;      // 板面角度观测噪声方差，rad²
+    double measure_noise_;  // 位置额外噪声方差，m²
+    double yaw_noise_;      // 板面角度额外噪声方差，rad²
     double rotation_noise_; // 角速度谱密度，越大越跟得上急转
     double radius_;         // 装甲板到中心的水平距离，m，固定值
     double radius_tolerance_; // 板到圆心的距离偏离 radius_ 多少就不认，m

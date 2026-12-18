@@ -57,8 +57,8 @@ armor_radius: 200.0               # 装甲板到旋转中心的水平距离，mm
 armor_radius_tolerance: 150.0     # 板到圆心的距离偏离 armor_radius 多少就不认，mm
 track_process_noise: 100.0        # 竖直方向每帧加速度方差，m²/s⁴，越大越信观测
 track_jerk_noise: 1000.0          # 水平加加速度谱密度，m²/s⁵，越大越跟得上机动
-track_measure_noise: 0.01         # 位置观测噪声方差，m²（0.01 约等于 10cm 标准差）
-track_yaw_noise: 0.01             # 板面角度观测噪声方差，rad²（0.01 约等于 5.7°）
+track_measure_noise: 0.01         # 位置额外噪声方差，m²（0.01 约等于 10cm 标准差）
+track_yaw_noise: 0.01             # 板面角度额外噪声方差，rad²（0.01 约等于 5.7°）
 track_rotation_noise: 1.0         # 角速度谱密度，越大越跟得上急转
 track_max_lost_ms: 120.0          # 连续丢失多久后放弃，ms
 
