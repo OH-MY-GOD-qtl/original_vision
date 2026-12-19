@@ -106,6 +106,7 @@ int main(int, char *argv[])
             const Eigen::Vector3d ray = measured->ray();
             depth_sigma = std::sqrt(ray.dot(measured->covariance.topLeftCorner<3, 3>() * ray));
         }
+        const auto quality = tracked ? tracked->quality : vision::TrackQuality{};
         char json[3072];
         std::snprintf(
             json, sizeof json,
@@ -126,6 +127,9 @@ int main(int, char *argv[])
             "\"predict/theta_deg\":%.3f,\"predict/omega_deg\":%.3f,"
             "\"predict/r0\":%.4f,\"predict/r1\":%.4f,\"predict/dy\":%.4f,"
             "\"predict/state\":%d,\"predict/unseen_ms\":%.1f,"
+            "\"quality/r0_sigma_m\":%.5f,\"quality/r1_sigma_m\":%.5f,\"quality/dy_sigma_m\":%.5f,"
+            "\"quality/omega_sigma_rad_s\":%.5f,\"quality/geometry\":%d,\"quality/rotation\":%d,"
+            "\"quality/observed\":%d,"
             "\"tx/mode\":%d,"
             "\"tx/yaw_deg\":%.3f,\"tx/pitch_deg\":%.3f,\"tx/dist\":%.4f,"
             "\"tx/yaw_vel_deg\":%.3f,\"tx/yaw_acc_deg\":%.3f,"
@@ -152,6 +156,8 @@ int main(int, char *argv[])
             tracked ? tracked->radii[0] : 0.0, tracked ? tracked->radii[1] : 0.0,
             tracked ? tracked->dy : 0.0, tracked ? static_cast<int>(tracked->state) : 0,
             tracked ? tracked->unseen_s * 1000 : 0.0,
+            quality.radius_sigma[0], quality.radius_sigma[1], quality.dy_sigma, quality.omega_sigma,
+            quality.geometry_ready, quality.rotation_ready, quality.observed,
             mode, cmd_yaw, cmd_pitch,
             command.distance, cmd_yaw_vel, cmd_yaw_acc, cmd_pitch_vel, cmd_pitch_acc,
             command.shoot ? 1 : 0, command.is_empty ? 1 : 0, gimbal_yaw, gimbal_pitch,

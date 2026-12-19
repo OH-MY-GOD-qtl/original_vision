@@ -18,6 +18,18 @@ enum class TrackState
     TempLost
 };
 
+// 标准差来自当前状态协方差，几何和旋转分别判断。纯预测时保留不确定度。
+struct TrackQuality
+{
+    std::array<double, 2> radius_sigma{}; // m
+    double dy_sigma = 0.0;                // m
+    double omega_sigma = 0.0;             // rad/s
+    double nis = 0.0;                     // 本帧成功更新中的最大先验 NIS
+    bool geometry_ready = false;
+    bool rotation_ready = false;
+    bool observed = false;
+};
+
 // 世界系 y 向下。0 号是建轨时的参考板，后续换板不改变编号。
 struct Target
 {
@@ -30,6 +42,7 @@ struct Target
     std::array<double, 2> radii{}; // 0/2 号、1/3 号板的水平半径，m
     double dy = 0.0; // 奇数组 y 减偶数组 y，m
 
+    TrackQuality quality;
     TrackState state = TrackState::Lost;
     double unseen_s = 0.0; // 距上次有效观测的时间
 

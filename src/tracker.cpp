@@ -37,6 +37,12 @@ Tracker::Tracker(const std::string &config_path)
         throw std::invalid_argument("深度门限上限不能小于基础距离门限");
     max_angle_ = positive("track_max_angle_deg") * deg2rad;
     max_lost_s_ = positive("track_max_lost_ms") / 1000.0;
+    reconfirm_s_ = positive("track_reconfirm_ms") / 1000.0;
+    reconfirm_nis_ = positive("track_reconfirm_nis");
+    geometry_ready_sigma_ = positive("track_geometry_ready_mm") / 1000.0;
+    rotation_ready_sigma_ = positive("track_rotation_ready_rad_s");
+    if (reconfirm_s_ > max_lost_s_ || reconfirm_nis_ > max_nis_)
+        throw std::invalid_argument("重确认门限不得大于超时和关联门限");
     confirm_frames_ = yaml["track_confirm_frames"].as<int>();
     if (radius_tolerance_ >= radius_ || max_angle_ >= plate_spacing() / 2 || confirm_frames_ < 2)
         throw std::invalid_argument("半径容差须小于半径，角度门限须小于半个板间角，确认至少两帧");
@@ -53,6 +59,16 @@ Target Tracker::current() const
     target.dy = x_(Dy);
     target.state = state_;
     target.unseen_s = std::chrono::duration<double>(last_ - last_seen_).count();
+    auto &quality = target.quality;
+    quality.radius_sigma = {std::sqrt(P_(R0, R0)), std::sqrt(P_(R1, R1))};
+    quality.dy_sigma = std::sqrt(P_(Dy, Dy));
+    quality.omega_sigma = std::sqrt(P_(Omega, Omega));
+    quality.geometry_ready = quality.radius_sigma[0] < geometry_ready_sigma_ &&
+                             quality.radius_sigma[1] < geometry_ready_sigma_ &&
+                             quality.dy_sigma < geometry_ready_sigma_;
+    quality.rotation_ready = quality.omega_sigma < rotation_ready_sigma_;
+    quality.observed = stats_.accepted > 0;
+    quality.nis = stats_.max_nis;
     return target;
 }
 
@@ -84,6 +100,14 @@ std::optional<Target> Tracker::track(const std::vector<Armor> &armors, Time t)
     last_ = t;
     if (associate(armors))
     {
+        const double unseen = std::chrono::duration<double>(t - last_seen_).count();
+        if (unseen > reconfirm_s_ ||
+            (state_ == TrackState::TempLost && stats_.max_nis > reconfirm_nis_))
+        {
+            // 保留滤波状态和固定板号，只重置命中计数。当前有效观测计作第一帧。
+            hits_ = 0;
+            state_ = TrackState::Detecting;
+        }
         last_seen_ = t;
         if (hits_ < confirm_frames_)
             ++hits_;

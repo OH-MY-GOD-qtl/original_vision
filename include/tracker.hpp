@@ -92,6 +92,10 @@ class Tracker
     double max_nis_;
     double max_angle_;
     double max_lost_s_;
+    double reconfirm_s_;
+    double reconfirm_nis_;
+    double geometry_ready_sigma_;
+    double rotation_ready_sigma_;
     int confirm_frames_;
 };
 

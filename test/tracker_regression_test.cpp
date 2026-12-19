@@ -53,6 +53,8 @@ void check_geometry(const std::string &path)
     check(std::abs(result->radii[0] - 0.24) < 0.003 && std::abs(result->radii[1] - 0.28) < 0.003 &&
               std::abs(result->dy + 0.08) < 0.003,
           "两组半径和有符号高度差未收敛");
+    check(result->quality.geometry_ready && result->quality.rotation_ready &&
+              result->quality.observed, "双板收敛后几何或旋转质量异常");
     check(std::abs(result->theta - theta) < 0.005, "参考板编号改变");
     for (int i = 0; i < 4; ++i)
     {
@@ -204,6 +206,38 @@ void check_lifecycle(const std::string &path, int frames, Time::duration timeout
     check(!tracker.track({a}, t - 1ms), "倒序帧参与预测");
 }
 
+void check_recovery(const std::string &path, int frames, Time::duration gap)
+{
+    Tracker tracker(path);
+    Time t{};
+    std::optional<Target> target;
+    for (int k = 0; k < 200; ++k)
+        target = tracker.track({plate()}, t += 6ms);
+    check(target && !target->quality.geometry_ready && target->quality.rotation_ready,
+          "静止单板不应确定两组半径及高度差");
+    target = tracker.track({plate()}, t += gap);
+    check(target && target->state == TrackState::Tracking, "重确认边界提前触发");
+    const auto missed = tracker.track({}, t + 6ms);
+    check(missed && !missed->quality.observed && missed->quality.nis == 0,
+          "纯预测帧显示为新观测");
+    target = tracker.track({plate()}, t += gap + 1ms);
+    check(target && target->state == TrackState::Detecting && target->quality.rotation_ready,
+          "较长遮挡后未保留估计并重新确认");
+    for (int k = 1; k < frames; ++k)
+        target = tracker.track({plate()}, t += 6ms);
+    check(target && target->state == TrackState::Tracking, "重新确认帧数错误");
+
+    // 独立检查短遮挡。先消除长间隔对预测协方差的影响。
+    for (int k = 0; k < 200; ++k)
+        tracker.track({plate()}, t += 6ms);
+    tracker.track({}, t += 6ms);
+    Armor suspect = plate();
+    suspect.yaw += 19 * deg2rad;
+    target = tracker.track({suspect}, t += 6ms);
+    check(target && target->state == TrackState::Detecting && target->quality.observed,
+          "短时丢失后大创新观测未重新确认");
+}
+
 void check_fire(const std::string &path, int frames, double delay_ms, Time::duration max_gap)
 {
     Tracker tracker(path);
@@ -279,6 +313,9 @@ int main(int argc, char **argv)
     check_gates(argv[1]);
     const std::chrono::duration<double, std::milli> timeout(
         config["track_max_lost_ms"].as<double>());
+    const std::chrono::duration<double, std::milli> reconfirm(
+        config["track_reconfirm_ms"].as<double>());
+    check_recovery(argv[1], frames, std::chrono::round<Time::duration>(reconfirm));
     check_lifecycle(argv[1], frames, std::chrono::round<Time::duration>(timeout));
     const std::chrono::duration<double, std::milli> max_gap(
         config["fire_max_frame_gap_ms"].as<double>());
