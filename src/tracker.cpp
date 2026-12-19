@@ -114,6 +114,7 @@ std::optional<Target> Tracker::track(const std::vector<Armor> &armors, Time t)
         if (!initialize(armors))
             return std::nullopt;
         last_ = last_seen_ = t;
+        establishing_ = true;
         hits_ = 1;
         state_ = TrackState::Detecting;
         return current();
@@ -144,7 +145,10 @@ std::optional<Target> Tracker::track(const std::vector<Armor> &armors, Time t)
         if (hits_ < confirm_frames_)
             ++hits_;
         if (hits_ >= confirm_frames_)
+        {
+            establishing_ = false;
             state_ = TrackState::Tracking;
+        }
     }
     else if (state_ == TrackState::Detecting)
     {
@@ -187,21 +191,27 @@ bool Tracker::initialize(const std::vector<Armor> &armors)
     if (!first)
         return false;
 
+    anchor(*first);
+    return true;
+}
+
+void Tracker::anchor(const Armor &first)
+{
     stats_.accepted = 1;
     noise_scale_ = 1.0;
-    unit_ = first->unit;
+    unit_ = first.unit;
     estimate_ = {};
     auto &x = estimate_.x;
     auto &P = estimate_.P;
-    x(Theta) = first->yaw;
+    x(Theta) = first.yaw;
     x(R0) = x(R1) = radius_;
-    const double s = std::sin(first->yaw), c = std::cos(first->yaw);
-    x.head<3>() = first->xyz - radius_ * Eigen::Vector3d(s, 0, c);
+    const double s = std::sin(first.yaw), c = std::cos(first.yaw);
+    x.head<3>() = first.xyz - radius_ * Eigen::Vector3d(s, 0, c);
 
     // 先给 [板心, v, yaw, ω, r0, r1, dy] 赋协方差，再把板心变换到圆心。
     // 保留圆心与半径、高差的相关性，单块静止板不能独立确定这些几何量。
     P.setZero();
-    const Eigen::Matrix4d R = noise(*first);
+    const Eigen::Matrix4d R = noise(first);
     P.topLeftCorner<3, 3>() = R.topLeftCorner<3, 3>();
     P.block<3, 1>(0, Theta) = R.topRightCorner<3, 1>();
     P.block<1, 3>(Theta, 0) = R.bottomLeftCorner<1, 3>();
@@ -217,7 +227,6 @@ bool Tracker::initialize(const std::vector<Armor> &armors)
     J(1, Dy) = -Target::height_factor(0);
     P = J * P * J.transpose();
     start_motion();
-    return true;
 }
 
 bool Tracker::associate(const std::vector<Armor> &armors)
@@ -227,7 +236,7 @@ bool Tracker::associate(const std::vector<Armor> &armors)
     {
         const ArmorPose *pose = nullptr;
         int index = 0;
-        bool alternative = false;
+        const Armor *source = nullptr;
         double score = 0.0;
         double nis = 0.0;
     };
@@ -246,7 +255,7 @@ bool Tracker::associate(const std::vector<Armor> &armors)
         }
         Match best;
         bool aligned = false, nearby = false;
-        const auto consider = [&](const ArmorPose &pose, bool alternative)
+        const auto consider = [&](const ArmorPose &pose)
         {
             for (int i = 0; i < Target::armor_count; ++i)
             {
@@ -275,13 +284,13 @@ bool Tracker::associate(const std::vector<Armor> &armors)
                 if (!std::isfinite(score) || nis > max_nis_)
                     return;
                 if (!best.pose || score < best.score)
-                    best = {&pose, i, alternative, score, nis};
+                    best = {&pose, i, &a, score, nis};
                 return;
             }
         };
-        consider(a, false);
+        consider(a);
         if (a.has_alternative && usable(a.alternative))
-            consider(a.alternative, true);
+            consider(a.alternative);
         if (!best.pose)
         {
             if (nearby)
@@ -301,6 +310,32 @@ bool Tracker::associate(const std::vector<Armor> &armors)
             slot = best;
     }
 
+    // 首帧若选错镜像，单靠预测会一直选到同一错误分支。只在首次建轨时，
+    // 若所有匹配都依赖与单帧首选明显不同的备选解，改用本帧最优匹配的首选解起算。
+    if (establishing_)
+    {
+        const Match *conflict = nullptr;
+        for (const auto &match : matches)
+        {
+            if (!match.pose)
+                continue;
+            const double gap = std::remainder(match.pose->yaw - match.source->yaw, 2 * pi);
+            if (std::abs(gap) <= max_angle_ / 2)
+            {
+                conflict = nullptr;
+                break;
+            }
+            if (!conflict || match.score < conflict->score)
+                conflict = &match;
+        }
+        if (conflict)
+        {
+            anchor(*conflict->source);
+            hits_ = 0;
+            return true;
+        }
+    }
+
     // 同一先验做关联，按固定编号逐板重新线性化。重复框不重复更新。
     for (int i = 0; i < Target::armor_count; ++i)
     {
@@ -310,7 +345,7 @@ bool Tracker::associate(const std::vector<Armor> &armors)
         if (update(*match.pose, i))
         {
             ++stats_.accepted;
-            stats_.alternatives += match.alternative;
+            stats_.alternatives += match.pose != match.source;
             stats_.nis_sum += match.nis;
             stats_.max_nis = std::max(stats_.max_nis, match.nis);
         }

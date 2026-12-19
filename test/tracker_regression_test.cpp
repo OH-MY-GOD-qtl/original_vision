@@ -111,8 +111,19 @@ void check_alternatives(const std::string &path, int frames)
 {
     Tracker tracker(path);
     Time t{};
-    for (int i = 0; i < frames; ++i)
-        tracker.track({plate()}, t += 6ms);
+    Armor mirrored = plate();
+    mirrored.yaw += 60 * deg2rad;
+    tracker.track({mirrored}, t += 6ms);
+    Armor correct = plate();
+    correct.has_alternative = true;
+    correct.alternative = mirrored;
+    for (int k = 1; k <= frames; ++k)
+    {
+        const auto x = tracker.track({correct}, t += 6ms);
+        const auto state = k == frames ? TrackState::Tracking : TrackState::Detecting;
+        check(x && x->state == state && std::abs(x->theta - pi) < 1e-6,
+              "首帧镜像被备选解持续强化或没有重新确认");
+    }
     Armor a = plate();
     a.has_alternative = true;
     a.alternative = a;

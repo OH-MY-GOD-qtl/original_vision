@@ -7,7 +7,7 @@
 - 哨兵 3V3 专用：只做命中，不做通用平台；单向流水线，模块之间只共享类型头
 - 检测 `model` / `classic` 二选一：TensorRT 四关键点网络与传统色差法，下游不感知
 - 全链路只用曝光中点时刻：设备时钟对时、帧时刻姿态插值、端到端延迟补偿
-- 11 维 EKF 跟踪，支持双半径、高低板、同帧多板更新和短时漏检预测
+- 默认 11 维 EKF 跟踪，可选自适应过程噪声、匀加速和交互多模型，支持双半径、高低板、同帧多板更新和短时漏检预测
 - 开火门按弹着平面横向偏差判定；空气阻力只需在 YAML 填 `air_drag_k`
 - 每模块一个观察窗 + PlotJuggler 曲线；标定工具覆盖检测、内参、手眼、阻力、OpenCV 线程数
 - 实测主循环 165.4fps 追平相机 165.37fps：classic 检测 1.5~3.2ms，TensorRT 端到端 3.3ms（Orin GPU 5.8ms）
@@ -21,7 +21,7 @@
 | `Detector` | 图像 → 装甲板像素角点；`model` 转发 `Yolo`，`classic` 走传统色差法 |
 | `Yolo` | TensorRT 四关键点网络，一次推理同时给出角点、兵种与颜色 |
 | `Solver` | 四个像素角点和曝光时刻的云台姿态 → 板心世界坐标、板面 yaw / pitch / roll 和四维测量协方差 |
-| `Tracker` | 多帧装甲板 → 唯一目标（11 维 EKF，估计圆心、速度、转角、角速度、双半径与高度差） |
+| `Tracker` | 多帧装甲板 → 唯一目标（默认 11 维 EKF，估计圆心、速度、转角、角速度、双半径与高度差） |
 | `Aimer` | 圆周预瞄 + 重力/阻力/端到端延迟补偿；开火门：偏差折算到弹着面，连续达标才置 `shoot` |
 | `Gimbal` | 指令 ↔ 下位机串口（115200 8N1，CRC16） |
 
@@ -181,7 +181,7 @@ vision-engineering-lessons.md  工程经验笔记
 - **过程噪声**默认固定。设置 `track_motion_model: adaptive` 可按本帧已接收观测的平均 NIS 除以 4，限制在 1 至 `track_adaptive_max_scale` 倍后按时间常数平滑，用于下一帧预测。无匹配时倍率回落。通过 `quality/noise_scale` 检查。
 - **可选运动模型**在 `src/tracker_motion.cpp` 实现。`ca` 增加三轴加速度和角加速度，使用白噪声加加速度的积分协方差。`imm` 让 CV 和 CA 按转移率与实际帧间隔交互，使用融合先验统一关联，再以各分支的创新似然更新概率。两支使用相同板号和观测，任一更新越界时放弃本次更新。输出加速度参与位置、朝向及速度外推。通过 `quality/ca_weight` 查看 CA 概率。
 - **板号和几何**在每次建轨时重新确定。取最近的有效板为 0 号，沿 yaw 正向每 90° 编一块。0/2 号半径为 `r0`，1/3 号为 `r1`。世界系 y 向下，`cy` 是两组板的中间高度，`dy = y奇 − y偶`。偶数组在 `cy − dy/2`，奇数组在 `cy + dy/2`。只见一块静止板时无法唯一确定圆心与半径，未观测到的几何量依赖初值。
-- **关联**先检查同兵种、角度和位置。横向门限为 180 mm，沿视线方向按解算方差放宽，最大 450 mm。用四维创新的 NIS 过滤异常值，按 `NIS + log(det(S))` 排序，避免高方差候选仅因 NIS 小而胜出。每个检测框先在 IPPE 双解中择一，再对每个板号只保留一项。建轨仍使用单帧首选解。所有关联基于同一先验，按板号重新线性化并逐板更新，超出半径和高度差范围的更新会被拒绝。
+- **关联**先检查同兵种、角度和位置。横向门限为 180 mm，沿视线方向按解算方差放宽，最大 450 mm。用四维创新的 NIS 过滤异常值，按 `NIS + log(det(S))` 排序，避免高方差候选仅因 NIS 小而胜出。每个检测框先在 IPPE 双解中择一，再对每个板号只保留一项。首次建轨使用单帧首选解。确认前，若所有匹配都只能依赖与首选解偏航相差超过半个角度门限的备选解，就按匹配最好的检测框的首选解重新建轨，避免首帧错解一直被后续预测强化。所有关联基于同一先验，按板号重新线性化并逐板更新，超出半径和高度差范围的更新会被拒绝。
 - **跟踪状态**从 `Detecting` 开始，连续命中 `track_confirm_frames` 帧后进入 `Tracking`。确认前漏检立即丢弃。确认后短时漏检进入 `TempLost`，只返回预测，`unseen_s` 记录距上次观测的秒数。距离上次有效观测超过 `track_reconfirm_ms`（80 ms），或从 `TempLost` 恢复时最大 NIS 超过 `track_reconfirm_nis`（9.49），匹配成功后保留滤波状态和板号，重新从 `Detecting` 计数。超过 `track_max_lost_ms` 时先清除旧轨迹，当帧有观测即可重新建轨。重复或倒序时间戳会中断跟踪。`Lost` 返回空。
 - **估计质量**随 `Target::quality` 输出。两组半径和高度差的标准差均低于 30 mm 时 `geometry_ready` 为真，角速度标准差低于 0.5 rad/s 时 `rotation_ready` 为真。两项仅描述滤波器对自身估计的不确定度，不能保证物理模型正确。`observed` 表示本帧有新观测（含建轨），纯预测帧为假。
 - **瞄准**：两段式预瞄给初值，重力 $\frac{1}{2}gt^2$ 抬高瞄准点后按抬高后的弹道距离迭代 `flight` 至自洽（等价于倾斜弹道用仰角算水平速度），预瞄时刻取 `flight + latency_ms`（曝光中点到云台到位含处理、串口、云台响应）；先用当前正面的板估算飞行时间，再按预计弹着时刻选板；`air_drag_k` 非 0 时用 $t=(e^{kd}-1)/(kv_0)$；`yaw_vel` / `pitch_vel` 与 `yaw_acc` / `pitch_acc` 对预瞄模型 5ms 中心差分（不用帧间差分，换板会出假尖峰）
@@ -269,7 +269,7 @@ vision-engineering-lessons.md  工程经验笔记
 
 `configs/auto_aim.yaml` 是唯一一份相机参数，也是生产总配置；`configs/geometry_test.yaml` 只放离线灯条回归的合成参数（与生产调参隔离）；`configs/calibration.yaml` 只放棋盘格几何。相机 2（D435）段只有 `d435_exposure_ms`（0 自动 / >0 手动 ms）。检测段 `detector` 选前后端，`model_path` 指引擎、`score_threshold` 是置信度下限；`detector: classic` 时灯条参数生效。
 
-从旧配置升级时需补齐跟踪段的新字段。`armor_radius` 作为两组半径的初值，`armor_radius_tolerance` 限制估计半径，板心关联距离改由 `track_max_distance_mm` 控制。`track_process_noise` 作用于三轴，单位 m²/s³，已移除 `track_jerk_noise`。跟踪参数由合成轨迹初选，实拍验证时先用只读的 `tracker_test` 查看两条圆周和状态变化。
+从旧配置升级时需同步 [总配置](configs/auto_aim.yaml) 的跟踪段和 `fire_max_frame_gap_ms`。将原来的 `track_measure_noise` 分别填入 `track_lateral_noise` 和 `track_depth_noise` 可以保持原有位置方差。`track_process_noise` 为 CV 的加速度谱密度，单位 m²/s³。`track_jerk_noise` 为 CA 的加加速度谱密度，单位 m²/s⁵。配置会在构造时校验，包括未启用模型的字段。实拍验证时可先用只读的 `tracker_test` 查看两条圆周和状态变化。
 
 ## 4 未来优化方向
 

@@ -81,6 +81,7 @@ class Tracker
     void predict_ca(Estimate &estimate, double dt) const;
     static Estimate mix(const Estimate &cv, const Estimate &ca, double weight);
     bool initialize(const std::vector<Armor> &armors);
+    void anchor(const Armor &first);
     void predict(double dt);
     bool associate(const std::vector<Armor> &armors);
     bool update(const ArmorPose &armor, int i);
@@ -93,6 +94,7 @@ class Tracker
     Time last_seen_{};
     TrackState state_ = TrackState::Lost;
     int hits_ = 0;
+    bool establishing_ = false; // 首次建轨需要独立的单帧解支持，遮挡后的重确认沿用已有板号
     int unit_ = 0;
 
     enum class Model { CV, Adaptive, CA, IMM };
