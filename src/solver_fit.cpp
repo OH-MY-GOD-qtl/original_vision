@@ -113,7 +113,9 @@ bool Solver::linearize(const Armor &armor, const Pose &pose, Residual &residual,
 // Gauss-Newton 只接受代价下降的步，倾角先验不参与拟合
 bool Solver::refine(const Armor &armor, Fit &fit) const
 {
-    constexpr int max_iterations = 8;
+    constexpr int max_iterations = 8; // 包含回溯尝试，保持最坏投影次数不变
+    constexpr int max_backtracks = 3;
+    int backtracks = 0;
     using Hessian = Eigen::Matrix<double, 6, 6>;
     Eigen::LDLT<Hessian> factor;
     Pose trial = fit.pose;
@@ -123,12 +125,19 @@ bool Solver::refine(const Armor &armor, Fit &fit) const
     {
         Residual residual;
         Jacobian J;
-        if (!linearize(armor, trial, residual, J))
-            break;
-
-        const double cost = residual.squaredNorm();
+        const bool valid = linearize(armor, trial, residual, J);
+        const double cost = valid ? residual.squaredNorm() : std::numeric_limits<double>::infinity();
         if (!(cost < fit.cost))
-            break;
+        {
+            // 试探步越界或代价上升时缩短步长。保留上次接受点的正规矩阵和残差。
+            if (!std::isfinite(fit.cost) || backtracks >= max_backtracks ||
+                (trial - fit.pose).norm() <= 1e-9 || cost == fit.cost)
+                break;
+            trial = fit.pose + 0.5 * (trial - fit.pose);
+            ++backtracks;
+            continue;
+        }
+        backtracks = 0;
         fit.pose = trial;
         fit.cost = cost;
         const Eigen::Map<const Eigen::Matrix<double, 2, 4>> errors(residual.data());

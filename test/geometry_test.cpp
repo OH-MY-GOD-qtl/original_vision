@@ -170,6 +170,23 @@ void check_noisy_pose(vision::Solver &solver, double pitch, double roll)
           "带噪样本误差过大");
 }
 
+// 正视竖直板的固定角点扰动，完整步遇到代价上升时曾停在 4.112 px²。
+void check_backtrack(vision::Solver &solver)
+{
+    solver.set_attitude(0, 0);
+    Armor a;
+    a.corners = solver.project({0, 0, 5}, pi, 0, 0);
+    const std::array<cv::Point2f, 4> offsets{{
+        {-0.759766f, 0.515198f}, {0.699829f, 0.312927f},
+        {-1.166992f, 1.722534f}, {0.314697f, -0.802979f}}};
+    for (size_t i = 0; i < offsets.size(); ++i)
+        a.corners[i] += offsets[i];
+    solver.solve(a);
+    check(a.solved && a.cost < 4.0 && a.covariance.llt().info() == Eigen::Success &&
+              std::abs(a.max_error - solver.reproj_error(a)) < 1e-4,
+          "回溯未降低残差或返回了试探点的拟合信息");
+}
+
 void check_invalid(vision::Solver &solver, double max_error)
 {
     Armor armor;
@@ -349,6 +366,7 @@ int main(int argc, char *argv[])
     check_full_pose(solver);
     check_noisy_pose(solver, nominal_pitch_deg, 0);
     check_noisy_pose(solver, nominal_pitch_deg + 15.0, 20); // 相对标称姿态多后仰 15°，自转 20°
+    check_backtrack(solver);
     check_invalid(solver, config["solver_max_error_px"].as<double>());
     check_covariance(solver);
     check_solved_track(solver, path);

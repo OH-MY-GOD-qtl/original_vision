@@ -161,7 +161,7 @@ vision-engineering-lessons.md  工程经验笔记
 - **检测**：`detector: model|classic` 二选一，两条都输出 `std::vector<Armor>`。`model` 走 `Yolo`：等比缩放 480×640（1440×1080 整除无 pad）、页锁定 NCHW；`21×6300` 解出四角点/9 类兵种/4 色，角点越界与凸四边形检查，`output_rows != 21` 构造期抛异常，白板直接返回（不做历史过滤）；`classic` 走色差阈值 → 闭运算 → 灯条筛选 → 贪心配对（得分 = 高度差 + 倾角差 + 上下错位，不含 `gap/h`），`min_armor_ratio 1.5` / `max_armor_ratio 3.5` 挡方框与跨车误配，中间图复用 `mutable` 成员缓冲，`opencv_threads` 走 YAML
 - **角点精修**（`src/lightbar_refine.cpp`）在传统检测完成配对后，用灰度半高点拟合灯条中轴和端点。任一侧越界、对比度不足或位移过大，整板回退到原始四点。网络检测沿用模型角点。
 - **解算**（`src/solver.cpp`）接收按左上、右上、右下、左下排列的灯条中轴端点。手眼、云台姿态和两轴偏置每帧合成一次。模型点位于板心局部坐标系的 z=0 平面，+z 指向板内。分别拟合 IPPE 的两个候选，再结合重投影残差和标称倾角选解。
-- **六自由度拟合**（`src/solver_fit.cpp`）用 Gauss-Newton 联合优化世界系 `[x,y,z,yaw,pitch,roll]`。板面旋转为 `Ry(yaw + π) Rx(-pitch) Rz(roll)`。yaw 和 pitch 描述朝外法线，仰角向上为正，roll 绕板面向内法线自转，从正面看顺时针为正。退化、背面或残差超限的候选会被丢弃。没有有效候选时清零结果并置 `solved=false`。
+- **六自由度拟合**（`src/solver_fit.cpp`）用 Gauss-Newton 联合优化世界系 `[x,y,z,yaw,pitch,roll]`。试探步越界或代价上升时最多回溯三次，每次步长减半，每个候选总共最多线性化八次。板面旋转为 `Ry(yaw + π) Rx(-pitch) Rz(roll)`。yaw 和 pitch 描述朝外法线，仰角向上为正，roll 绕板面向内法线自转，从正面看顺时针为正。退化、背面或残差超限的候选会被丢弃。没有有效候选时清零结果并置 `solved=false`。
 - **投影和协方差**使用完整位姿计算 `repr`，对六维信息矩阵求逆，取 `[x,y,z,yaw]` 对应的 4×4 子矩阵传给跟踪器。跟踪器只估计板面的 yaw，跟踪框按标称倾角和零 roll 绘制。实测四角用 `project(xyz, yaw, pitch, roll)` 重建，各角度采用弧度。
 - **测量权重**从 `Armor::covariance` 出发，按世界系光心到板心的单位方向，分别给垂直视线的两个轴、深度和 yaw 加上 `track_lateral_noise`、`track_depth_noise`、`track_yaw_noise`。保留原有相关性。位置两项暂沿用原方差 0.01 m²，尚未实测。
 - **模块边界**：一个模块一个静态库（target 名 = 模块名），构造函数只收 `config_path`；耦合只经共享类型头（`Frame` / `Armor` / `Target` / `Command` / `angle` / `viz`）；解算失败沿 `Armor::solved` 传递，丢失超时返回 `nullopt`；相机 SDK 头只在 `camera.cpp` / `camera2.cpp` 包含（头里前置声明）；只有 `apps/auto_aim` 与 `auto_aim_test` 调 `Gimbal::send`
