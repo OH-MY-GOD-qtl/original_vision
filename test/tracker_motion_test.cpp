@@ -1,7 +1,8 @@
-// 只用新旧 Tracker 共有的接口。同一组输入可以直接与旧版静态库对比。
+// 独立构造各块板的真值，覆盖启动、稳态和运动突变。
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <random>
 #include <stdexcept>
 #include <string>
 
@@ -27,23 +28,30 @@ void replay(const std::string &config, const Motion &motion)
     Tracker tracker(config);
     const std::chrono::steady_clock::time_point start{};
     double pos_sq = 0, vel_sq = 0, lead_sq = 0, peak = 0, stop_peak = 0;
-    int count = 0;
+    int count = 0, stable = 0, settled_ms = -1;
+    double plate_sq = 0, future_sq = 0, startup_sq = 0;
+    std::vector<double> innovations;
     const auto center = [&](double time)
     {
         const double t = motion.stop ? std::min(time, 2.0) : time;
         return Eigen::Vector3d(motion.speed * t + 0.5 * motion.acceleration * t * t, 0, 3.2);
     };
 
+    const auto truth = [&](double t, int i) -> Eigen::Vector3d
+    {
+        const double yaw = pi + motion.spin * t + i * pi / 2;
+        const double radius = i % 2 ? motion.odd_radius : 0.2;
+        const double y = (i % 2 ? 0.5 : -0.5) * motion.dy;
+        return center(t) + Eigen::Vector3d(radius * std::sin(yaw), y, radius * std::cos(yaw));
+    };
     for (int k = 0; k < 1000; ++k)
     {
         const double t = k * 0.006;
         const int i = static_cast<int>(std::round(-motion.spin * t / plate_spacing()));
         const double yaw = pi + motion.spin * t + i * plate_spacing();
-        const double radius = i % 2 ? motion.odd_radius : 0.2;
-        const double y = (i % 2 ? 0.5 : -0.5) * motion.dy;
         Armor a;
         a.solved = true;
-        a.xyz = center(t) + Eigen::Vector3d(radius * std::sin(yaw), y, radius * std::cos(yaw));
+        a.xyz = truth(t, i);
         // 固定扰动序列，切换编译器和模型仍逐帧相同
         a.xyz += Eigen::Vector3d(0.003 * std::sin(1.7 * k), 0.002 * std::cos(0.4 * k),
                                  0.010 * std::sin(0.77 * k));
@@ -52,8 +60,28 @@ void replay(const std::string &config, const Motion &motion)
         if (!target || !target->center.allFinite() || !target->velocity.allFinite() ||
             !std::isfinite(target->theta) || !std::isfinite(target->omega))
             throw std::runtime_error("轨迹中断或状态非有限");
+        double now = 0, ahead = 0, worst = 0;
+        for (int j = 0; j < Target::armor_count; ++j)
+        {
+            const double error = (target->armor(0, j) - truth(t, j)).norm();
+            now += error * error / Target::armor_count;
+            worst = std::max(worst, error);
+            ahead += (target->armor(0.15, j) - truth(t + 0.15, j)).squaredNorm() /
+                     Target::armor_count;
+        }
+        if (!std::isfinite(ahead) || target->state == TrackState::TempLost)
+            throw std::runtime_error("单板预测异常或连续观测被拒绝");
+        stable = worst < 0.03 && target->state == TrackState::Tracking ? stable + 1 : 0;
+        if (stable == 20 && settled_ms < 0)
+            settled_ms = k * 6;
         if (k < 250)
+        {
+            startup_sq += now;
             continue;
+        }
+        plate_sq += now;
+        future_sq += ahead;
+        innovations.push_back(tracker.stats().max_nis);
 
         const double vx = motion.stop && t >= 2 ? 0 : motion.speed + motion.acceleration * t;
         const double error = (target->center - center(t)).norm();
@@ -71,11 +99,45 @@ void replay(const std::string &config, const Motion &motion)
     const double pos = std::sqrt(pos_sq / count);
     const double vel = std::sqrt(vel_sq / count);
     const double lead = std::sqrt(lead_sq / count);
+    const double plate = std::sqrt(plate_sq / count);
+    const double future_plate = std::sqrt(future_sq / count);
+    std::sort(innovations.begin(), innovations.end());
+    std::printf("plate %.2f mm, +150ms %.2f mm, startup %.2f mm, settled %d ms, NIS P95 %.3f ",
+                plate * 1000, future_plate * 1000, std::sqrt(startup_sq / 250) * 1000,
+                settled_ms, innovations[count * 95 / 100]);
     std::printf(
         "%-10s center %.2f mm (peak %.2f)  v %.3f m/s  150ms center %.2f mm  stop %.2f mm\n",
         motion.name, pos * 1000, peak * 1000, vel, lead * 1000, stop_peak * 1000);
+    if (plate > 0.016 || future_plate > 0.036 || std::sqrt(startup_sq / 250) > 0.05 ||
+        settled_ms < 0 || settled_ms > 1500)
+        throw std::runtime_error("单板重建、外推或启动收敛超限");
     if (pos > 0.015 || vel > 0.18 || lead > 0.035 || peak > 0.050 || stop_peak > 0.04)
         throw std::runtime_error("轨迹误差超限");
+}
+// 同兵种交叉且输入次序交替。交点附近两个观测接近，仍应沿原运动方向通过。
+void check_crossing(const std::string &config)
+{
+    Tracker tracker(config);
+    std::mt19937 rng(24);
+    std::chrono::steady_clock::time_point t{};
+    double x = -0.8;
+    for (int k = 0; k < 450; ++k)
+    {
+        const int dt = k > 100 && rng() % 20 == 0 ? 24 + rng() % 50 : 6;
+        x += dt * 0.0005;
+        t += std::chrono::milliseconds(dt);
+        Armor a, b;
+        a.solved = b.solved = true;
+        a.yaw = b.yaw = pi;
+        a.xyz = {x, 0, 3};
+        b.xyz = {-x, 0, 3.02};
+        if (k % 2)
+            std::swap(a, b);
+        const auto result = tracker.track({a, b}, t);
+        if (!result || std::abs(result->armor(0).x() - x) > 0.03 ||
+            (k > 50 && result->velocity.x() < 0.4))
+            throw std::runtime_error("不等间隔同类交叉时丢失或串轨");
+    }
 }
 } // namespace
 
@@ -83,6 +145,7 @@ int main(int argc, char **argv)
 {
     if (argc != 2)
         return 1;
+    check_crossing(argv[1]);
     replay(argv[1], {"static", 0, 0, 0, 0.2, 0, false});
     replay(argv[1], {"linear", 0.5, 0, 0, 0.2, 0, false});
     replay(argv[1], {"accel", -0.9, 0.3, 0, 0.2, 0, false});
