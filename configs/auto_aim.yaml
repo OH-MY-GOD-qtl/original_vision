@@ -63,6 +63,9 @@ track_max_depth_mm: 450.0         # 按解算深度方差放宽后的视线方�
 track_max_nis: 13.28              # 四维创新平方马氏距离上限
 track_max_angle_deg: 35.0         # 法线偏航残差上限，必须小于板间夹角的一半
 track_confirm_frames: 3           # 建轨连续命中的帧数，同帧多板只计一次
+track_motion_model: cv           # cv 匀速，adaptive 用有效创新调节过程噪声
+track_adaptive_tau_ms: 60.0      # 过程噪声倍率的平滑时间常数
+track_adaptive_max_scale: 3.0    # 只允许放大至此倍率
 track_process_noise: 20.0         # 三轴白噪声加速度谱密度，m²/s³
 track_lateral_noise: 0.01        # 垂直视线的每轴额外方差，m²，待静止单板实测
 track_depth_noise: 0.01          # 沿光心到板心方向的额外方差，m²，待静止单板实测

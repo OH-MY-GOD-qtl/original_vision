@@ -24,6 +24,7 @@ struct TrackQuality
     std::array<double, 2> radius_sigma{}; // m
     double dy_sigma = 0.0;                // m
     double omega_sigma = 0.0;             // rad/s
+    double noise_scale = 1.0;           // 下一帧预测的过程噪声倍率
     double nis = 0.0;                     // 本帧成功更新中的最大先验 NIS
     bool geometry_ready = false;
     bool rotation_ready = false;

@@ -1,0 +1,11 @@
+# 每次运行读取最新生产参数，只有运动模型被替换。副本写入当前构建目录。
+file(READ "${CONFIG}" source)
+foreach(model IN ITEMS cv adaptive)
+  string(REGEX REPLACE "track_motion_model: [^\n]*" "track_motion_model: ${model}" yaml "${source}")
+  set(path "${CMAKE_CURRENT_BINARY_DIR}/motion_${model}.yaml")
+  file(WRITE "${path}" "${yaml}")
+  execute_process(COMMAND "${TEST}" "${path}" "${model}" RESULT_VARIABLE result)
+  if(NOT result EQUAL 0)
+    message(FATAL_ERROR "${model} 运动回归失败 ${result}")
+  endif()
+endforeach()

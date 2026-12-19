@@ -21,6 +21,7 @@ struct TrackStats
     int angle = 0;
     int distance = 0;
     int rejected_nis = 0;
+    double nis_sum = 0.0;
     double max_nis = 0.0; // 成功更新中最大的先验 NIS
     int duplicate = 0;
     int rejected_update = 0;
@@ -78,6 +79,11 @@ class Tracker
     int hits_ = 0;
     int unit_ = 0;
 
+    enum class Model { CV, Adaptive };
+    Model model_ = Model::CV;
+    double noise_scale_ = 1.0;
+    double adaptive_tau_;
+    double adaptive_max_;
     double process_noise_;
     double lateral_noise_;
     double depth_noise_;

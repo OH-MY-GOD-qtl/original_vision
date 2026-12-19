@@ -117,6 +117,10 @@ if(BUILD_TESTING)
   target_link_libraries(tracker_motion_test PRIVATE tracker)
   add_test(NAME tracker_motion COMMAND tracker_motion_test ${CMAKE_SOURCE_DIR}/configs/auto_aim.yaml)
 
+  add_test(NAME tracker_models COMMAND ${CMAKE_COMMAND}
+    -DCONFIG=${CMAKE_SOURCE_DIR}/configs/auto_aim.yaml -DTEST=$<TARGET_FILE:tracker_motion_test>
+    -P ${CMAKE_SOURCE_DIR}/test/motion_models.cmake)
+
   add_executable(geometry_test test/geometry_test.cpp)
   target_link_libraries(geometry_test PRIVATE detector solver tracker yaml-cpp)
   add_test(NAME geometry COMMAND geometry_test

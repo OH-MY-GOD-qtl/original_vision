@@ -139,12 +139,39 @@ void check_crossing(const std::string &config)
             throw std::runtime_error("不等间隔同类交叉时丢失或串轨");
     }
 }
+// 受控创新、空帧和超时重建。拒绝的离群值不应推高下一次预测的噪声。
+void check_adaptive(const std::string &config, const std::string &model)
+{
+    using namespace std::chrono_literals;
+    Tracker tracker(config);
+    std::chrono::steady_clock::time_point t{};
+    Armor a;
+    a.solved = true;
+    a.xyz = {0, 0, 3};
+    a.yaw = pi;
+    for (int k = 0; k < 150; ++k)
+        tracker.track({a}, t += 6ms);
+    a.yaw += 16 * deg2rad;
+    const auto hit = tracker.track({a}, t += 6ms);
+    if (!hit || !hit->quality.observed || hit->quality.nis <= 4 ||
+        (hit->quality.noise_scale > 1) != (model == "adaptive"))
+        throw std::runtime_error("创新与噪声倍率不符");
+    a.xyz.y() = 2;
+    const auto miss = tracker.track({a}, t += 6ms);
+    if (!miss || miss->quality.observed || miss->quality.noise_scale > hit->quality.noise_scale)
+        throw std::runtime_error("异常值放大了过程噪声");
+    const auto fresh = tracker.track({a}, t += 1s);
+    if (!fresh || fresh->quality.noise_scale != 1)
+        throw std::runtime_error("新轨迹继承了自适应过程噪声");
+}
 } // namespace
 
 int main(int argc, char **argv)
 {
-    if (argc != 2)
+    if (argc != 2 && argc != 3)
         return 1;
+    if (argc == 3)
+        check_adaptive(argv[1], argv[2]);
     check_crossing(argv[1]);
     replay(argv[1], {"static", 0, 0, 0, 0.2, 0, false});
     replay(argv[1], {"linear", 0.5, 0, 0, 0.2, 0, false});

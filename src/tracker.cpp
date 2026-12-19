@@ -21,6 +21,15 @@ Tracker::Tracker(const std::string &config_path)
             throw std::invalid_argument(std::string(key) + " 必须为有限正数");
         return value;
     };
+    const auto model = yaml["track_motion_model"].as<std::string>();
+    if (model == "adaptive")
+        model_ = Model::Adaptive;
+    else if (model != "cv")
+        throw std::invalid_argument("未知运动模型 " + model);
+    adaptive_tau_ = positive("track_adaptive_tau_ms") / 1000.0;
+    adaptive_max_ = positive("track_adaptive_max_scale");
+    if (adaptive_max_ < 1)
+        throw std::invalid_argument("过程噪声倍率上限不得小于 1");
     process_noise_ = positive("track_process_noise");
     lateral_noise_ = positive("track_lateral_noise");
     depth_noise_ = positive("track_depth_noise");
@@ -68,6 +77,7 @@ Target Tracker::current() const
                              quality.dy_sigma < geometry_ready_sigma_;
     quality.rotation_ready = quality.omega_sigma < rotation_ready_sigma_;
     quality.observed = stats_.accepted > 0;
+    quality.noise_scale = noise_scale_;
     quality.nis = stats_.max_nis;
     return target;
 }
@@ -96,9 +106,18 @@ std::optional<Target> Tracker::track(const std::vector<Armor> &armors, Time t)
         return current();
     }
 
-    predict(std::chrono::duration<double>(t - last_).count());
+    const double dt = std::chrono::duration<double>(t - last_).count();
+    predict(dt);
     last_ = t;
-    if (associate(armors))
+    const bool matched = associate(armors);
+    if (model_ == Model::Adaptive)
+    {
+        // 四维创新，按本帧接受观测的平均 NIS 调整下一次预测。空帧向基准回落。
+        const double mean = matched ? stats_.nis_sum / stats_.accepted : 0.0;
+        const double desired = std::clamp(mean / 4.0, 1.0, adaptive_max_);
+        noise_scale_ += -std::expm1(-dt / adaptive_tau_) * (desired - noise_scale_);
+    }
+    if (matched)
     {
         const double unseen = std::chrono::duration<double>(t - last_seen_).count();
         if (unseen > reconfirm_s_ ||
@@ -156,6 +175,7 @@ bool Tracker::initialize(const std::vector<Armor> &armors)
         return false;
 
     stats_.accepted = 1;
+    noise_scale_ = 1.0;
     unit_ = first->unit;
     x_.setZero();
     x_(Theta) = first->yaw;
@@ -190,6 +210,7 @@ void Tracker::predict(double dt)
     Covariance Q = Covariance::Zero();
     const auto cv = [&](int pos, int vel, double q)
     {
+        q *= noise_scale_;
         F(pos, vel) = dt;
         Q(pos, pos) = q * dt * dt * dt / 3;
         Q(pos, vel) = Q(vel, pos) = q * dt * dt / 2;
@@ -294,6 +315,7 @@ bool Tracker::associate(const std::vector<Armor> &armors)
         {
             ++stats_.accepted;
             stats_.alternatives += match.alternative;
+            stats_.nis_sum += match.nis;
             stats_.max_nis = std::max(stats_.max_nis, match.nis);
         }
         else
