@@ -183,7 +183,7 @@ vision-engineering-lessons.md  工程经验笔记
 2. 对照实测板心，分别看坐标均值偏差、抖动和拒绝比例。终端的 `yaw` 和 `pitch` 是板心方向。`board_yaw`、`board_pitch` 和 `board_roll` 是板面姿态，单位为度。`repr` 是四个角点中最大的像素误差。`sigma_xyz` 与 `sigma_board_yaw` 是单帧估计的标准差。每累计 100 个只检测到一块板的帧，打印成功数和有效样本的 xyz、距离、方位及板面朝向均值与标准差。无检测和多板帧不计入分母。
 3. 接入串口后用 `--gimbal`，固定目标和底盘，只转云台。比较各姿态下同一板心的世界坐标。再固定云台，绕板面法线转动板子，观察 `board_roll` 是否随之变化，板心和法线是否稳定。
 4. `armor_tilt_deg: 112` 对应标称法线仰角 22°。新增的 `solver_pitch_sigma_deg: 15` 控制选解时对标称角度的偏好，越大越弱。两者都不限制拟合范围。远距离、接近竖直或实际倾角偏离标称值较多时，单帧平面双解仍可能混淆。
-5. `solver_corner_sigma_px` 当前 0.5 px，是单个角点每个分量的标准差初值。`solver_max_error_px` 当前 10 px，比较拟合后最大角点残差。六自由度拟合可以把单点偏差分摊到四角，门限偏宽时可能接受位置明显错误的结果。实拍时同时对照板心真值和拒绝率。局部协方差无法覆盖标定偏差、错误选解或系统性端点偏移。
+5. `solver_corner_sigma_px` 当前 0.5 px，是单个角点每个分量的标准差初值。`solver_max_error_px` 当前 5 px，比较拟合后最大角点残差。六自由度拟合可以把单点偏差分摊到四角，门限偏宽时可能接受位置明显错误的结果。实拍时同时对照板心真值和拒绝率。局部协方差无法覆盖标定偏差、错误选解或系统性端点偏移。
 
 #### 标定工具
 
@@ -230,7 +230,7 @@ vision-engineering-lessons.md  工程经验笔记
 
 ## 4 未来优化方向
 
-- 现场标定：`latency_ms`（当前 12.0 是估值）、`fire_miss_mm` / `fire_delay_ms`、`solver_corner_sigma_px` / `solver_max_error_px`（当前 0.5 / 10.0，需实拍确认）、`track_measure_noise` / `track_yaw_noise`、`air_drag_k`（当前 0）
+- 现场标定：`latency_ms`（当前 12.0 是估值）、`fire_miss_mm` / `fire_delay_ms`、`solver_corner_sigma_px` / `solver_max_error_px`（当前 0.5 / 5.0，需实拍确认）、`track_measure_noise` / `track_yaw_noise`、`air_drag_k`（当前 0）
 - 整机建模：当前四块装甲板按同一水平面（同一半径、同一高度，90° 等角分布）建模；未考虑整机几何与高低板，后续需按整机模型适配不同高度/半径的装甲板
 - 自启动：还没有自启脚本与 `.desktop` 配置（可参考 sp_vision_25 的 `autostart.sh` + `screen` 方案）
 - 核实 `image_flip: 180` 与 `camera_matrix` 是否匹配
