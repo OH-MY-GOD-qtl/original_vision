@@ -52,6 +52,7 @@ Target Tracker::current() const
 
 std::optional<Target> Tracker::track(const std::vector<Armor> &armors, Time t)
 {
+    stats_ = {};
     if (state_ != TrackState::Lost)
     {
         if (t <= last_) // 重复或倒序帧不计入确认，也不做负时间预测
@@ -114,11 +115,14 @@ bool Tracker::initialize(const std::vector<Armor> &armors)
 {
     const Armor *first = nullptr;
     for (const auto &a : armors)
-        if (usable(a) && (!first || a.xyz.squaredNorm() < first->xyz.squaredNorm()))
+        if (!usable(a))
+            ++stats_.invalid;
+        else if (!first || a.xyz.squaredNorm() < first->xyz.squaredNorm())
             first = &a;
     if (!first)
         return false;
 
+    stats_.accepted = 1;
     unit_ = first->unit;
     x_.setZero();
     x_(Theta) = first->yaw;
@@ -173,17 +177,32 @@ bool Tracker::associate(const std::vector<Armor> &armors)
     std::array<double, Target::armor_count> scores{};
     for (const auto &a : armors)
     {
-        if (a.unit != unit_ || !usable(a))
+        if (!usable(a))
+        {
+            ++stats_.invalid;
             continue;
+        }
+        if (a.unit != unit_)
+        {
+            ++stats_.wrong_unit;
+            continue;
+        }
+        bool aligned = false;
         for (int i = 0; i < Target::armor_count; ++i)
         {
             // 角度门限小于 45°，一个观测至多匹配一个编号。
             const double angle = std::remainder(a.yaw - predicted.armor_yaw(0, i), 2 * pi);
             if (std::abs(angle) > max_angle_)
                 continue;
+            aligned = true;
             const double distance_sq = (a.xyz - predicted.armor(0, i)).squaredNorm();
             if (distance_sq > max_distance_ * max_distance_)
+            {
+                ++stats_.distance;
                 continue;
+            }
+            if (matches[i])
+                ++stats_.duplicate;
             const double score = distance_sq / (max_distance_ * max_distance_) +
                                  angle * angle / (max_angle_ * max_angle_);
             if (!matches[i] || score < scores[i])
@@ -192,14 +211,21 @@ bool Tracker::associate(const std::vector<Armor> &armors)
                 scores[i] = score;
             }
         }
+        if (!aligned)
+            ++stats_.angle;
     }
 
     // 同一先验做关联，按固定编号逐板重新线性化。重复框不重复更新。
-    bool matched = false;
     for (int i = 0; i < Target::armor_count; ++i)
-        if (matches[i] && update(*matches[i], i))
-            matched = true;
-    return matched;
+    {
+        if (!matches[i])
+            continue;
+        if (update(*matches[i], i))
+            ++stats_.accepted;
+        else
+            ++stats_.rejected_update;
+    }
+    return stats_.accepted > 0;
 }
 
 bool Tracker::update(const Armor &armor, int i)

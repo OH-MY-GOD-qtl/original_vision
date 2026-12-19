@@ -192,11 +192,17 @@ void Gimbal::read()
 Gimbal::Attitude Gimbal::attitude_at(std::chrono::steady_clock::time_point t) const
 {
     if (history_.empty())
-        return {t, yaw_, pitch_}; // 还没收到过帧（离线模式），退回当前值
-    if (t <= history_.front().t)
-        return history_.front(); // 比最早的样本还旧
-    if (t >= history_.back().t)
-        return history_.back(); // 比最新的样本还新
+        return {t, yaw_, pitch_, -1.0}; // 还没收到过帧（离线模式），退回当前值
+    const auto gap = [t](const Attitude &sample)
+    {
+        return std::abs(std::chrono::duration<double>(t - sample.t).count());
+    };
+    if (t <= history_.front().t || t >= history_.back().t)
+    {
+        auto endpoint = t <= history_.front().t ? history_.front() : history_.back();
+        endpoint.sample_gap_s = gap(endpoint);
+        return endpoint;
+    }
 
     const auto hi = std::lower_bound(
         history_.begin(), history_.end(), t,
@@ -207,7 +213,7 @@ Gimbal::Attitude Gimbal::attitude_at(std::chrono::steady_clock::time_point t) co
     const double span = std::chrono::duration<double>(b.t - a.t).count();
     const double k = std::chrono::duration<double>(t - a.t).count() / span;
     const double dyaw = std::remainder(b.yaw - a.yaw, 2.0 * pi); // 走最短弧，防 ±π 折返
-    return {t, a.yaw + k * dyaw, a.pitch + k * (b.pitch - a.pitch)};
+    return {t, a.yaw + k * dyaw, a.pitch + k * (b.pitch - a.pitch), std::min(gap(a), gap(b))};
 }
 
 uint8_t Gimbal::mode_of(const Command &command)

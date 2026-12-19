@@ -154,11 +154,14 @@ void check_invalid(vision::Solver &solver, double max_error)
     const auto points = solver.project({0, 0, 3}, pi);
     armor.corners = points;
     solver.solve(armor);
-    check(armor.solved, "有效输入解算失败");
+    check(armor.solved && armor.has_alternative && armor.cost >= 0 && armor.alternative.cost >= 0 &&
+              std::abs(armor.max_error - solver.reproj_error(armor)) < 1e-4,
+          "双解质量信息缺失");
     armor.corners[0] = armor.corners[1];
     armor.roll = 0.1;
     solver.solve(armor);
-    check(!armor.solved && armor.pitch == 0 && armor.roll == 0 && armor.xyz.isZero(0) &&
+    check(!armor.solved && !armor.has_alternative && armor.cost == 0 && armor.max_error == 0 &&
+              armor.pitch == 0 && armor.roll == 0 && armor.xyz.isZero(0) &&
               armor.yaw == 0.0 && armor.covariance.isZero(0),
           "角点重合，残留上帧结果");
     armor.corners = points;

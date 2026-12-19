@@ -45,6 +45,7 @@ class Solver
     struct Fit
     {
         Pose pose;
+        double max_error;
         double cost; // 四个角点的像素残差平方和
         Eigen::Matrix4d covariance; // 边缘化 pitch、roll 后的观测协方差
     };

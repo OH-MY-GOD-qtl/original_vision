@@ -1,6 +1,7 @@
 // 真机全链路可视化：绿框检测 / 深绿框滤波后位置 / 红框红点击打位置
 // 同时把数据推到 PlotJuggler（UDP JSON），指令照常下发（同 apps/auto_aim），按 q 退出
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <string>
 
@@ -97,13 +98,26 @@ int main(int, char *argv[])
         const double time_s =
             std::chrono::duration<double>(frame.timestamp.time_since_epoch()).count();
 
-        char json[1280];
+        const auto &stats = tracker.stats();
+        const bool dual = measured && measured->has_alternative;
+        double depth_sigma = 0.0;
+        if (measured)
+        {
+            const Eigen::Vector3d ray = measured->xyz.normalized();
+            depth_sigma = std::sqrt(ray.dot(measured->covariance.topLeftCorner<3, 3>() * ray));
+        }
+        char json[3072];
         std::snprintf(
             json, sizeof json,
             "{\"timestamp\":%.6f,\"data\":{"
             "\"loop/fps\":%.1f,"
             "\"detector/armors\":%zu,"
             "\"solver/solved\":%d,"
+            "\"solver/max_px\":%.4f,\"solver/dual\":%d,\"solver/cost_gap_px2\":%.5f,"
+            "\"solver/depth_sigma_m\":%.5f,\"solver/yaw_sigma_deg\":%.3f,"
+            "\"gimbal/sample_gap_ms\":%.3f,"
+            "\"assoc/invalid\":%d,\"assoc/unit\":%d,\"assoc/angle\":%d,\"assoc/distance\":%d,"
+            "\"assoc/duplicate\":%d,\"assoc/update_failed\":%d,\"assoc/accepted\":%d,"
             "\"target/dist\":%.4f,"
             "\"target/x\":%.4f,\"target/y\":%.4f,\"target/z\":%.4f,"
             "\"target/yaw_deg\":%.3f,\"target/pitch_deg\":%.3f,"
@@ -120,7 +134,13 @@ int main(int, char *argv[])
             "\"gimbal/yaw_vel_deg\":%.3f,\"gimbal/pitch_vel_deg\":%.3f,"
             "\"err/yaw_deg\":%.3f,\"err/pitch_deg\":%.3f,"
             "\"gimbal/bullet_speed\":%.2f}}",
-            time_s, 1 / dt, armors.size(), measured ? 1 : 0, measured ? measured->xyz.norm() : 0.0,
+            time_s, 1 / dt, armors.size(), measured ? 1 : 0,
+            measured ? measured->max_error : 0.0, dual ? 1 : 0,
+            dual ? std::abs(measured->cost - measured->alternative.cost) : 0.0, depth_sigma,
+            measured ? std::sqrt(measured->covariance(3, 3)) * rad2deg : 0.0,
+            attitude.sample_gap_s < 0 ? -1.0 : attitude.sample_gap_s * 1000,
+            stats.invalid, stats.wrong_unit, stats.angle, stats.distance, stats.duplicate,
+            stats.rejected_update, stats.accepted, measured ? measured->xyz.norm() : 0.0,
             measured ? measured->xyz.x() : 0.0, measured ? measured->xyz.y() : 0.0,
             measured ? measured->xyz.z() : 0.0, target_yaw, target_pitch,
             tracked ? tracked->armor(0.0).norm() : 0.0,

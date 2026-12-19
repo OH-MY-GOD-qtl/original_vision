@@ -121,7 +121,7 @@ void check_lifecycle(const std::string &path, int frames, Time::duration timeout
 
     Armor high = a, angle = a, invalid = a, other = a, broken = a, dead = a;
     high.xyz.y() += 1;
-    angle.yaw += 60 * deg2rad;
+    angle.yaw += 45 * deg2rad;
     invalid.xyz.z() = std::numeric_limits<double>::quiet_NaN();
     other.unit = 1;
     dead.alive = false;
@@ -131,7 +131,11 @@ void check_lifecycle(const std::string &path, int frames, Time::duration timeout
     check(missing && missing->state == TrackState::TempLost &&
               std::abs(missing->unseen_s - 0.006) < 1e-9 && missing->velocity.norm() < 1e-6,
           "异常观测污染状态或刷新时间");
+    const auto &stats = tracker.stats();
+    check(stats.invalid == 4 && stats.wrong_unit == 1 && stats.distance == 1 && stats.angle == 1 &&
+              stats.accepted == 0, "关联拒绝原因统计错误");
     const auto last = tracker.track({}, t + timeout);
+    check(stats.invalid == 0 && stats.distance == 0, "拒绝统计未按帧清零");
     check(last && last->state == TrackState::TempLost, "提前超时");
     check(!tracker.track({}, t + timeout + 1ms), "超时未丢失");
 

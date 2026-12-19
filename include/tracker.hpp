@@ -13,6 +13,18 @@
 namespace vision
 {
 
+// 每次 track 清零，拒绝原因按检测框计数，不按四个预测板计数。
+struct TrackStats
+{
+    int invalid = 0;
+    int wrong_unit = 0;
+    int angle = 0;
+    int distance = 0;
+    int duplicate = 0;
+    int rejected_update = 0;
+    int accepted = 0;
+};
+
 class Tracker
 {
   public:
@@ -22,7 +34,10 @@ class Tracker
     std::optional<Target> track(const std::vector<Armor> &armors,
                                 std::chrono::steady_clock::time_point t);
 
+    const TrackStats &stats() const { return stats_; }
+
   private:
+    TrackStats stats_;
     using Time = std::chrono::steady_clock::time_point;
     // [cx cy cz vx vy vz theta omega r0 r1 dy]
     enum

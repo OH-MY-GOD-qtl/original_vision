@@ -32,6 +32,7 @@ class Gimbal
         std::chrono::steady_clock::time_point t;
         double yaw = 0.0;
         double pitch = 0.0;
+        double sample_gap_s = 0.0; // 最近一条串口记录距查询时刻的时间，-1 表示暂无记录
     };
 
     Attitude attitude_at(std::chrono::steady_clock::time_point t) const; // 在姿态历史上插值

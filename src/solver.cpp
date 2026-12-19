@@ -90,9 +90,9 @@ bool Solver::prefer(const Fit &candidate, const Fit &best) const
 void Solver::solve(Armor &armor) const
 {
     armor.solved = false;
-    armor.xyz.setZero();
-    armor.yaw = armor.pitch = armor.roll = 0.0;
-    armor.covariance.setZero();
+    static_cast<ArmorPose &>(armor) = {};
+    armor.alternative = {};
+    armor.has_alternative = false;
     if (!valid_corners(armor.corners))
         return;
 
@@ -101,7 +101,7 @@ void Solver::solve(Armor &armor) const
     cv::solvePnPGeneric(model_, pixels, camera_matrix_, distort_coeffs_, rotations, translations,
                         false, cv::SOLVEPNP_IPPE);
 
-    std::optional<Fit> best;
+    std::optional<Fit> best, other;
     for (size_t i = 0; i < rotations.size(); ++i)
     {
         if (!cv::checkRange(rotations[i]) || !cv::checkRange(translations[i]))
@@ -116,17 +116,35 @@ void Solver::solve(Armor &armor) const
         candidate.pose.tail<3>() = plate_angles(camera_to_world_.linear() * camera_rotation);
         if (!candidate.pose.allFinite() || !refine(armor, candidate))
             continue;
-        if (!best || prefer(candidate, *best))
+        if (!best)
             best = candidate;
+        else if (prefer(candidate, *best))
+        {
+            other = best;
+            best = candidate;
+        }
+        else
+            other = candidate;
     }
     if (!best)
         return;
 
-    armor.xyz = best->pose.head<3>();
-    armor.yaw = std::remainder(best->pose(3), 2 * pi);
-    armor.pitch = best->pose(4);
-    armor.roll = std::remainder(best->pose(5), 2 * pi);
-    armor.covariance = best->covariance;
+    const auto measurement = [](const Fit &fit)
+    {
+        ArmorPose result;
+        result.xyz = fit.pose.head<3>();
+        result.yaw = std::remainder(fit.pose(3), 2 * pi);
+        result.pitch = fit.pose(4);
+        result.roll = std::remainder(fit.pose(5), 2 * pi);
+        result.covariance = fit.covariance;
+        result.cost = fit.cost;
+        result.max_error = fit.max_error;
+        return result;
+    };
+    static_cast<ArmorPose &>(armor) = measurement(*best);
+    armor.has_alternative = other.has_value();
+    if (other)
+        armor.alternative = measurement(*other);
     armor.solved = true;
 }
 

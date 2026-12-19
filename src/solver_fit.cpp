@@ -147,6 +147,7 @@ bool Solver::refine(const Armor &armor, Fit &fit) const
 
     if (worst > max_error_)
         return false;
+    fit.max_error = worst;
     // 8 个像素分量减 6 个自由度。先解完整信息矩阵，再取四维边缘协方差
     const double variance = std::max(corner_sigma_ * corner_sigma_, fit.cost / 2);
     const Hessian covariance = factor.solve(Hessian::Identity()) * variance;

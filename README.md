@@ -233,11 +233,12 @@ vision-engineering-lessons.md  工程经验笔记
 | 前缀 | 键 |
 |---|---|
 | `loop/` | `fps` |
-| `detector/` `solver/` | `armors` / `solved` |
+| `detector/` `solver/` | `armors` / `solved` `max_px` `dual` `cost_gap_px2` `depth_sigma_m` `yaw_sigma_deg`（首块解算成功的板，双解代价差取绝对值） |
+| `assoc/` | `invalid` `unit` `angle` `distance` `duplicate` `update_failed` `accepted`（逐帧统计，按检测框计数） |
 | `target/` | `x` `y` `z` `dist` `yaw_deg` `pitch_deg`（本帧观测） |
 | `predict/` | `dist`（0 号板距离）`theta_deg` `omega_deg` `r0` `r1` `dy`（m）`state`（0 丢失、1 待确认、2 跟踪、3 纯预测）`unseen_ms` |
 | `tx/` | `mode` `shoot` `is_empty` `yaw_deg` `pitch_deg` `dist` `yaw_vel_deg` `pitch_vel_deg` `yaw_acc_deg` `pitch_acc_deg` |
-| `gimbal/` | `yaw_deg` `pitch_deg` `yaw_vel_deg` `pitch_vel_deg` `bullet_speed` |
+| `gimbal/` | `sample_gap_ms`（最近串口记录距曝光中点的时间，-1 表示无记录）`yaw_deg` `pitch_deg` `yaw_vel_deg` `pitch_vel_deg` `bullet_speed` |
 | `err/` | `yaw_deg` `pitch_deg`（`tx` 减 `gimbal`） |
 | `fire/` | `miss_mm` `miss_med_mm` `miss_max_mm` `err_deg` `aim_ms` `shoot`（`miss_med_mm` / `miss_max_mm` 只有 `aimer_test` 推） |
 
