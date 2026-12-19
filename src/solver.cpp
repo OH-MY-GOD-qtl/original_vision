@@ -129,9 +129,10 @@ void Solver::solve(Armor &armor) const
     if (!best)
         return;
 
-    const auto measurement = [](const Fit &fit)
+    const auto measurement = [this](const Fit &fit)
     {
         ArmorPose result;
+        result.camera_origin = camera_to_world_.translation();
         result.xyz = fit.pose.head<3>();
         result.yaw = std::remainder(fit.pose(3), 2 * pi);
         result.pitch = fit.pose(4);

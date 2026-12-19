@@ -64,7 +64,8 @@ track_max_nis: 13.28              # 四维创新平方马氏距离上限
 track_max_angle_deg: 35.0         # 法线偏航残差上限，必须小于板间夹角的一半
 track_confirm_frames: 3           # 建轨连续命中的帧数，同帧多板只计一次
 track_process_noise: 20.0         # 三轴白噪声加速度谱密度，m²/s³
-track_measure_noise: 0.01         # 位置额外噪声方差，m²（0.01 约等于 10cm 标准差）
+track_lateral_noise: 0.01        # 垂直视线的每轴额外方差，m²，待静止单板实测
+track_depth_noise: 0.01          # 沿光心到板心方向的额外方差，m²，待静止单板实测
 track_yaw_noise: 0.01             # 板面角度额外噪声方差，rad²（0.01 约等于 5.7°）
 track_rotation_noise: 1.0         # 白噪声角加速度谱密度，rad²/s³
 track_max_lost_ms: 120.0          # 连续丢失多久后放弃，ms

@@ -22,7 +22,8 @@ Tracker::Tracker(const std::string &config_path)
         return value;
     };
     process_noise_ = positive("track_process_noise");
-    measure_noise_ = positive("track_measure_noise");
+    lateral_noise_ = positive("track_lateral_noise");
+    depth_noise_ = positive("track_depth_noise");
     yaw_noise_ = positive("track_yaw_noise");
     rotation_noise_ = positive("track_rotation_noise");
     radius_ = positive("armor_radius") / 1000.0;
@@ -102,14 +103,17 @@ std::optional<Target> Tracker::track(const std::vector<Armor> &armors, Time t)
 Eigen::Matrix4d Tracker::noise(const ArmorPose &armor) const
 {
     Eigen::Matrix4d R = armor.covariance;
-    R.diagonal().head<3>().array() += measure_noise_;
+    const Eigen::Vector3d ray = armor.ray();
+    R.diagonal().head<3>().array() += lateral_noise_;
+    R.topLeftCorner<3, 3>() += (depth_noise_ - lateral_noise_) * ray * ray.transpose();
     R(3, 3) += yaw_noise_;
     return R;
 }
 
 static bool usable(const ArmorPose &a)
 {
-    if (!a.xyz.allFinite() || !std::isfinite(a.yaw) ||
+    if (!a.xyz.allFinite() || !a.camera_origin.allFinite() ||
+        (a.xyz - a.camera_origin).squaredNorm() <= 0 || !std::isfinite(a.yaw) ||
         !a.covariance.allFinite() || !a.covariance.isApprox(a.covariance.transpose()))
         return false;
     const auto factor = a.covariance.ldlt();
@@ -211,7 +215,7 @@ bool Tracker::associate(const std::vector<Armor> &armors)
                     continue;
                 aligned = true;
                 // 只沿视线放宽单目深度误差。横向上限独立，避免邻车借大深度方差入门。
-                const Eigen::Vector3d ray = pose.xyz.normalized();
+                const Eigen::Vector3d ray = pose.ray();
                 const Eigen::Vector3d delta = pose.xyz - predicted.armor(0, i);
                 const double depth = delta.dot(ray);
                 const double variance = ray.dot(pose.covariance.topLeftCorner<3, 3>() * ray);

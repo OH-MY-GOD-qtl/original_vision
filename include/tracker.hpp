@@ -79,7 +79,8 @@ class Tracker
     int unit_ = 0;
 
     double process_noise_;
-    double measure_noise_;
+    double lateral_noise_;
+    double depth_noise_;
     double yaw_noise_;
     double rotation_noise_;
     double radius_;

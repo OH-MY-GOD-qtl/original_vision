@@ -103,7 +103,7 @@ int main(int, char *argv[])
         double depth_sigma = 0.0;
         if (measured)
         {
-            const Eigen::Vector3d ray = measured->xyz.normalized();
+            const Eigen::Vector3d ray = measured->ray();
             depth_sigma = std::sqrt(ray.dot(measured->covariance.topLeftCorner<3, 3>() * ray));
         }
         char json[3072];

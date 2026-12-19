@@ -17,6 +17,9 @@ struct ArmorPose
     double pitch = 0.0;                           // 板面朝外法线的世界系仰角，rad，正为向上
     double roll = 0.0;                            // 绕板面向内法线的自转，rad，正面看顺时针为正
     Eigen::Matrix4d covariance = Eigen::Matrix4d::Zero(); // 世界系 [x,y,z,yaw]，m、rad
+    Eigen::Vector3d camera_origin = Eigen::Vector3d::Zero(); // 世界系光心
+    Eigen::Vector3d ray() const { return (xyz - camera_origin).normalized(); }
+
     double cost = 0.0;       // 八个像素分量的残差平方和，px²
     double max_error = 0.0;  // 最差角点残差，px
 };

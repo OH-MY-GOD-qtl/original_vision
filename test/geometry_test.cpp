@@ -11,6 +11,7 @@
 #include <opencv2/imgproc.hpp>
 #include <yaml-cpp/yaml.h>
 
+#include "../calibration/measurement_noise.hpp"
 #include "angle.hpp"
 #include "detector.hpp"
 #include "solver.hpp"
@@ -27,6 +28,27 @@ void check(bool ok, const char *what)
 {
     if (!ok)
         throw std::runtime_error(what);
+}
+
+void check_noise_estimate()
+{
+    std::vector<vision::ArmorPose> samples;
+    check(!vision::estimate_noise(samples, pi / 4), "空数据给出噪声估计");
+    for (int sign : {-1, 1})
+    {
+        vision::ArmorPose a;
+        a.camera_origin = {0, 0, 1};
+        a.xyz = {3 + sign * 0.1, sign * 0.02, 1};
+        a.yaw = sign * (pi - 0.01);
+        a.covariance(0, 0) = 0.001;
+        samples.push_back(a);
+    }
+    samples.emplace_back().yaw = 0;
+    const auto estimate = vision::estimate_noise(samples, pi / 4);
+    check(estimate && estimate->retained == 2 && std::abs(estimate->yaw - 0.0002) < 1e-10 &&
+              std::abs(estimate->lateral - 0.0004) < 1e-5 &&
+              std::abs(estimate->depth - 0.019) < 1e-5,
+          "视线方向、角度展开或模型协方差扣除错误");
 }
 
 void check_lightbars(const std::string &path)
@@ -322,6 +344,7 @@ int main(int argc, char *argv[])
     const auto config = YAML::LoadFile(path);
     const double nominal_pitch_deg = config["armor_tilt_deg"].as<double>() - 90.0;
     vision::Solver solver(path);
+    check_noise_estimate();
     check_poses(solver);
     check_full_pose(solver);
     check_noisy_pose(solver, nominal_pitch_deg, 0);

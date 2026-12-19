@@ -163,7 +163,7 @@ vision-engineering-lessons.md  工程经验笔记
 - **解算**（`src/solver.cpp`）接收按左上、右上、右下、左下排列的灯条中轴端点。手眼、云台姿态和两轴偏置每帧合成一次。模型点位于板心局部坐标系的 z=0 平面，+z 指向板内。分别拟合 IPPE 的两个候选，再结合重投影残差和标称倾角选解。
 - **六自由度拟合**（`src/solver_fit.cpp`）用 Gauss-Newton 联合优化世界系 `[x,y,z,yaw,pitch,roll]`。板面旋转为 `Ry(yaw + π) Rx(-pitch) Rz(roll)`。yaw 和 pitch 描述朝外法线，仰角向上为正，roll 绕板面向内法线自转，从正面看顺时针为正。退化、背面或残差超限的候选会被丢弃。没有有效候选时清零结果并置 `solved=false`。
 - **投影和协方差**使用完整位姿计算 `repr`，对六维信息矩阵求逆，取 `[x,y,z,yaw]` 对应的 4×4 子矩阵传给跟踪器。跟踪器只估计板面的 yaw，跟踪框按标称倾角和零 roll 绘制。实测四角用 `project(xyz, yaw, pitch, roll)` 重建，各角度采用弧度。
-- **测量权重**由 `Tracker` 处理。它以 `Armor::covariance` 为底，在位置和角度对角元上分别加 `track_measure_noise` 和 `track_yaw_noise` 作为模型与安装误差的方差下限，坐标间相关性原样保留。
+- **测量权重**从 `Armor::covariance` 出发，按世界系光心到板心的单位方向，分别给垂直视线的两个轴、深度和 yaw 加上 `track_lateral_noise`、`track_depth_noise`、`track_yaw_noise`。保留原有相关性。位置两项暂沿用原方差 0.01 m²，尚未实测。
 - **模块边界**：一个模块一个静态库（target 名 = 模块名），构造函数只收 `config_path`；耦合只经共享类型头（`Frame` / `Armor` / `Target` / `Command` / `angle` / `viz`）；解算失败沿 `Armor::solved` 传递，丢失超时返回 `nullopt`；相机 SDK 头只在 `camera.cpp` / `camera2.cpp` 包含（头里前置声明）；只有 `apps/auto_aim` 与 `auto_aim_test` 调 `Gimbal::send`
 - **配置与算法**：`configs/auto_aim.yaml` 是生产可调参数唯一数据源（曝光、检测、内参、手眼、跟踪、瞄准、串口），缺项或类型错误直接抛异常；离线灯条回归用独立夹具 `configs/geometry_test.yaml`，不跟随生产调参；固定几何（4 块板、90° 间距）写在 `Target::armor_count`；`DetectorParams` 定义一次，生产链路与 `detector_tuning` 共用；检测四步公开只为调参；`center_of`、角度换算、`plate_spacing` 等重复实现收口到共享头
 - **跟踪模型**采用 11 维 EKF `[cx cy cz vx vy vz θ ω r0 r1 dy]`。圆心匀速，转角匀角速度，三轴加速度及角加速度分别作为连续白噪声。半径和高度差在预测时保持不变。观测仍是世界系 `[x,y,z,yaw]`。
@@ -244,6 +244,12 @@ vision-engineering-lessons.md  工程经验笔记
 
 推出去的所有角量都折成度；没有解算结果时目标相关字段填 0，用 `solver/solved` 判断该段是否有效。
 
+### 静止单板噪声估计
+
+运行 `./build/calibration/measurement_noise configs/auto_aim.yaml recording.avi`。也可将文件名换为 `frames/%06d.png`。输入使用与 Camera 输出方向、分辨率和内参一致的画面。固定相机和单块板，按距离、侧视角分段录制，每段至少保留 100 帧有效样本。
+
+工具只接受单板解算帧，围绕圆均值展开 yaw，按角度门限排除明显错解。从样本协方差扣除平均解算协方差，输出横向、深度、yaw 的额外方差估计。零表示分辨不出额外噪声，配置仍须为正。先检查保留比例和多段结果，再用独立录像验证。静态重复性无法衡量系统偏差、运动模糊和时序误差，工具不会改写配置。
+
 ### 3.10 配置
 
 `configs/auto_aim.yaml` 是唯一一份相机参数，也是生产总配置；`configs/geometry_test.yaml` 只放离线灯条回归的合成参数（与生产调参隔离）；`configs/calibration.yaml` 只放棋盘格几何。相机 2（D435）段只有 `d435_exposure_ms`（0 自动 / >0 手动 ms）。检测段 `detector` 选前后端，`model_path` 指引擎、`score_threshold` 是置信度下限；`detector: classic` 时灯条参数生效。
@@ -252,7 +258,7 @@ vision-engineering-lessons.md  工程经验笔记
 
 ## 4 未来优化方向
 
-- 现场标定：`latency_ms`（当前 12.0 是估值）、`fire_miss_mm` / `fire_delay_ms`、`solver_corner_sigma_px` / `solver_max_error_px`（当前 0.5 / 5.0，需实拍确认）、`track_measure_noise` / `track_yaw_noise`、`air_drag_k`（当前 0）
+- 现场标定：`latency_ms`（当前 12.0 是估值）、`fire_miss_mm` / `fire_delay_ms`、`solver_corner_sigma_px` / `solver_max_error_px`（当前 0.5 / 5.0，需实拍确认）、`track_lateral_noise` / `track_depth_noise` / `track_yaw_noise`、`air_drag_k`（当前 0）
 - 整机建模：用实拍数据验证双半径、高度差的收敛时间和关联门限。当前假设四块板沿圆周 90° 均布，对向板等高、等半径
 - 自启动：还没有自启脚本与 `.desktop` 配置（可参考 sp_vision_25 的 `autostart.sh` + `screen` 方案）
 - 核实 `image_flip: 180` 与 `camera_matrix` 是否匹配
