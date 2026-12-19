@@ -58,20 +58,27 @@ int main(int, char *argv[])
             vision::draw_quad(frame.img, armor.corners, vision::color_detected);
         }
 
+        const auto command = aimer.aim(tracked, gimbal.bullet_speed(), gimbal.yaw(), gimbal.pitch(),
+                                       frame.timestamp);
         if (tracked)
         {
-            // 蓝圈：装甲板绕的圆，白点圆心，一眼看出转速估计对不对
-            std::vector<cv::Point> ring; // polylines 只收整数点
-            for (int i = 0; i <= 36; ++i)
+            // 两组板在不同高度绕同一竖轴旋转。
+            for (int group = 0; group < 2; ++group)
             {
-                const double a = i * vision::pi / 18;
-                const Eigen::Vector3d p = tracked->center + tracked->radius * Eigen::Vector3d(
-                                                                std::sin(a), 0, std::cos(a));
-                const auto corner = solver.project(p, a);
-                const cv::Point2f point = vision::center_of(corner);
-                ring.emplace_back(cvRound(point.x), cvRound(point.y));
+                std::vector<cv::Point> ring;
+                for (int i = 0; i < 36; ++i)
+                {
+                    const double a = i * vision::pi / 18;
+                    const double r = tracked->radii[group];
+                    const Eigen::Vector3d local(r * std::sin(a),
+                                                vision::Target::height_factor(group) * tracked->dy,
+                                                r * std::cos(a));
+                    const auto corners = solver.project(tracked->center + local, a);
+                    const cv::Point2f point = vision::center_of(corners);
+                    ring.emplace_back(cvRound(point.x), cvRound(point.y));
+                }
+                cv::polylines(frame.img, ring, true, vision::color_ring, 1);
             }
-            cv::polylines(frame.img, ring, false, vision::color_ring, 1);
             const auto middle = solver.project(tracked->center, tracked->theta);
             const cv::Point2f center = vision::center_of(middle);
             cv::circle(frame.img, center, 3, vision::color_center, -1);
@@ -82,25 +89,23 @@ int main(int, char *argv[])
                     vision::color_tracked);
 
             // 击打位置：交给 Aimer 算，工具不重复弹道
-            const auto command =
-                aimer.aim(tracked, gimbal.bullet_speed(), gimbal.yaw(), gimbal.pitch(),
-                          frame.timestamp);
             const Eigen::Vector3d aim =
                 vision::direction_of(command.yaw, command.pitch) * command.distance;
-            const auto future = solver.project(
-                tracked->armor(0.0) + lead_scale * (aim - tracked->armor(0.0)),
-                command.armor_yaw); // 朝向用 Aimer 选中的那块板
+            const auto future =
+                solver.project(tracked->armor(0.0) + lead_scale * (aim - tracked->armor(0.0)),
+                               command.armor_yaw); // 朝向用 Aimer 选中的那块板
             vision::draw_quad(frame.img, future, vision::color_hit); // 红：击打位置
 
             const cv::Point2f ahead = vision::center_of(future);
             cv::circle(frame.img, ahead, 4, vision::color_hit, -1); // 红点：击打点
 
-            cv::putText(
-                frame.img,
-                cv::format("%.2fm  v=%.2f  w=%.2frad/s  a=%.1f", tracked->armor(0.0).norm(),
-                           tracked->armor_velocity(0.0).norm(), tracked->omega,
-                           tracked->acceleration.norm()),
-                ahead, cv::FONT_HERSHEY_SIMPLEX, 0.7, vision::color_text, 2);
+            cv::putText(frame.img,
+                        cv::format("%s %.0fms v=%.2f w=%.2f r=%.0f/%.0f dy=%.0fmm",
+                                   vision::track_label(tracked->state), tracked->unseen_s * 1000,
+                                   tracked->velocity.norm(), tracked->omega,
+                                   tracked->radii[0] * 1000, tracked->radii[1] * 1000,
+                                   tracked->dy * 1000),
+                        ahead, cv::FONT_HERSHEY_SIMPLEX, 0.7, vision::color_text, 2);
         }
 
         cv::imshow("tracker_test", frame.img);

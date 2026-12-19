@@ -7,7 +7,7 @@
 - 哨兵 3V3 专用：只做命中，不做通用平台；单向流水线，模块之间只共享类型头
 - 检测 `model` / `classic` 二选一：TensorRT 四关键点网络与传统色差法，下游不感知
 - 全链路只用曝光中点时刻：设备时钟对时、帧时刻姿态插值、端到端延迟补偿
-- 10 维卡尔曼跟踪（圆心 + 速度 + 水平加速度 + 转角），环形关联门限 + 沿圆周预瞄
+- 11 维 EKF 跟踪，支持双半径、高低板、同帧多板更新和短时漏检预测
 - 开火门按弹着平面横向偏差判定；空气阻力只需在 YAML 填 `air_drag_k`
 - 每模块一个观察窗 + PlotJuggler 曲线；标定工具覆盖检测、内参、手眼、阻力、OpenCV 线程数
 - 实测主循环 165.4fps 追平相机 165.37fps：classic 检测 1.5~3.2ms，TensorRT 端到端 3.3ms（Orin GPU 5.8ms）
@@ -21,7 +21,7 @@
 | `Detector` | 图像 → 装甲板像素角点；`model` 转发 `Yolo`，`classic` 走传统色差法 |
 | `Yolo` | TensorRT 四关键点网络，一次推理同时给出角点、兵种与颜色 |
 | `Solver` | 四个像素角点和曝光时刻的云台姿态 → 板心世界坐标、板面 yaw / pitch / roll 和四维测量协方差 |
-| `Tracker` | 多帧装甲板 → 唯一目标（10 维卡尔曼：圆心 + 速度 + 水平加速度 + 转角） |
+| `Tracker` | 多帧装甲板 → 唯一目标（11 维 EKF，估计圆心、速度、转角、角速度、双半径与高度差） |
 | `Aimer` | 圆周预瞄 + 重力/阻力/端到端延迟补偿；开火门：偏差折算到弹着面，连续达标才置 `shoot` |
 | `Gimbal` | 指令 ↔ 下位机串口（115200 8N1，CRC16） |
 
@@ -107,8 +107,24 @@ trtexec --onnx=assets/yolo/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx \
 离线几何回归无需接相机或串口。合成灯条的颜色、传统检测参数和回退条件从 `configs/geometry_test.yaml` 读取。解算和跟踪读取 `configs/auto_aim.yaml`，其中的 `detector: model` 不会触发模型加载。测试覆盖灰度精修与整板回退、板面俯仰和自转、云台姿态变化、角点噪声、退化输入、协方差和跟踪增益。
 
 ```bash
-ctest --test-dir build -V -R geometry
+ctest --test-dir build -V -R '^(geometry|tracker_regression|tracker_motion)$'
 ```
+
+跟踪回归也使用生产配置。运行前需启用 `BUILD_TESTING` 并编译测试目标。
+
+- `geometry` 还用双板投影验证从 Solver 到 Tracker 的协方差传递，图像间隔为 5～8 ms。
+- `tracker_regression` 检查固定编号、正负高差、双半径收敛、跨 ±π、同帧重复框、错误观测、断帧、重新确认和开火计时。全程只在内存中检查 Command。
+- `tracker_motion` 回放静止、匀速、匀加速、急停、等半径旋转、高低板旋转和边走边转七条合成轨迹。每条 1000 帧、间隔 6 ms，跳过前 250 帧后统计圆心位置、速度、150 ms 圆心外推的均方根误差以及急停后的最大水平偏差。测试阈值对应仓库默认参数，调整配置后需重新评估。
+
+下表对比旧版 `b9b78e6` 和当前默认参数的合成回放。高低板样例的两组半径为 200/280 mm，高度差为 80 mm，旋转角速度为 5 rad/s。位置和外推误差均为圆心的均方根误差。参数选择也使用了这些轨迹，数据仅用于回归，实拍精度仍需验证。
+
+| 场景与指标 | 旧版 10 维 | 11 维 |
+|---|---:|---:|
+| 高低板旋转，位置误差 | 76.19 mm | 5.41 mm |
+| 高低板旋转，速度误差 | 0.859 m/s | 0.054 m/s |
+| 高低板旋转，150 ms 外推误差 | 208.53 mm | 12.07 mm |
+| 等半径旋转，位置误差 | 2.23 mm | 2.25 mm |
+| 急停后最大水平偏差 | 17.82 mm | 17.10 mm |
 
 标定工具：
 
@@ -132,7 +148,7 @@ calibration/   标定工具，一个文件一个标定
 configs/       auto_aim.yaml 总配置、geometry_test.yaml 离线回归夹具、calibration.yaml 棋盘格几何
 include/       模块头与共享类型头
 src/           模块实现及内部算法，按模块编译
-test/          八个观察窗与离线几何回归
+test/          八个观察窗与离线几何、跟踪回归
 third_party/   海康 MVS SDK、RealSense SDK
 vision-engineering-lessons.md  工程经验笔记
 ```
@@ -150,9 +166,12 @@ vision-engineering-lessons.md  工程经验笔记
 - **测量权重**由 `Tracker` 处理。它以 `Armor::covariance` 为底，在位置和角度对角元上分别加 `track_measure_noise` 和 `track_yaw_noise` 作为模型与安装误差的方差下限，坐标间相关性原样保留。
 - **模块边界**：一个模块一个静态库（target 名 = 模块名），构造函数只收 `config_path`；耦合只经共享类型头（`Frame` / `Armor` / `Target` / `Command` / `angle` / `viz`）；解算失败沿 `Armor::solved` 传递，丢失超时返回 `nullopt`；相机 SDK 头只在 `camera.cpp` / `camera2.cpp` 包含（头里前置声明）；只有 `apps/auto_aim` 与 `auto_aim_test` 调 `Gimbal::send`
 - **配置与算法**：`configs/auto_aim.yaml` 是生产可调参数唯一数据源（曝光、检测、内参、手眼、跟踪、瞄准、串口），缺项或类型错误直接抛异常；离线灯条回归用独立夹具 `configs/geometry_test.yaml`，不跟随生产调参；固定几何（4 块板、90° 间距）写在 `Target::armor_count`；`DetectorParams` 定义一次，生产链路与 `detector_tuning` 共用；检测四步公开只为调参；`center_of`、角度换算、`plate_spacing` 等重复实现收口到共享头
-- **跟踪**：10 维 EKF `[cx cy cz vx vy vz ax az θ ω]`，x/z 白噪声加加速度、y 白噪声加速度、θ 白噪声角加速度，观测 `[xyz, yaw]`；圆半径 `armor_radius=200mm` 走配置，板数固定 4 块（90° 均布，`Target::armor_count` 写死）；关联先过环形门限 `armor_radius_tolerance=150mm` 再取最近邻；换板用 `remainder` 对齐 θ、转速不变；丢失靠预测撑 `track_max_lost_ms=120`，超时重起步；预瞄沿圆周走 `target.armor(t, plate)`
-- **瞄准**：两段式预瞄给初值，重力 $\frac{1}{2}gt^2$ 抬高瞄准点后按抬高后的弹道距离迭代 `flight` 至自洽（等价于倾斜弹道用仰角算水平速度），预瞄时刻取 `flight + latency_ms`（曝光中点到云台到位含处理、串口、云台响应）；选板在弹着时刻做（板面法线 · 板指向相机最大，最差入射 46.7°，无需滞回）；`air_drag_k` 非 0 时用 $t=(e^{kd}-1)/(kv_0)$；`yaw_vel` / `pitch_vel` 与 `yaw_acc` / `pitch_acc` 对预瞄模型 5ms 中心差分（不用帧间差分，换板会出假尖峰）
-- **开火门**：在 `Aimer::aim` 里，`distance·tan(err)`（`atan2(|cross|, dot)`）连续 < `fire_miss_mm=60`、距离 500~7000mm、够 `fire_delay_ms=50` 才置 `shoot`；条件破了或丢目标立刻清零计时；换板 3.33° 跳变会自动关门；无目标先原位停留 `lost_hold_ms` 再按 `return_deg_per_s` 归零，两轴归零后 `mode=0` 交还电控
+- **跟踪模型**采用 11 维 EKF `[cx cy cz vx vy vz θ ω r0 r1 dy]`。圆心匀速，转角匀角速度，三轴加速度及角加速度分别作为连续白噪声。半径和高度差在预测时保持不变。观测仍是世界系 `[x,y,z,yaw]`。
+- **板号和几何**在每次建轨时重新确定。取最近的有效板为 0 号，沿 yaw 正向每 90° 编一块。0/2 号半径为 `r0`，1/3 号为 `r1`。世界系 y 向下，`cy` 是两组板的中间高度，`dy = y奇 − y偶`。偶数组在 `cy − dy/2`，奇数组在 `cy + dy/2`。只见一块静止板时无法唯一确定圆心与半径，未观测到的几何量依赖初值。
+- **关联**对同兵种的有效观测分别检查四块预测板的三维距离与 yaw 残差。每个编号只保留归一化残差平方和最小的观测，按编号逐板更新。换板只改变观测对应的编号，θ 始终指向 0 号板。半径超出 `armor_radius ± armor_radius_tolerance` 或绝对高度差超过 `track_max_dy_mm` 的更新会被拒绝。
+- **跟踪状态**从 `Detecting` 开始，连续命中 `track_confirm_frames` 帧后进入 `Tracking`。确认前漏检立即丢弃。确认后短时漏检进入 `TempLost`，只返回预测，`unseen_s` 记录距上次观测的秒数。超过 `track_max_lost_ms` 时先清除旧轨迹，当帧有观测即可重新建轨。重复或倒序时间戳会中断跟踪。`Lost` 返回空。
+- **瞄准**：两段式预瞄给初值，重力 $\frac{1}{2}gt^2$ 抬高瞄准点后按抬高后的弹道距离迭代 `flight` 至自洽（等价于倾斜弹道用仰角算水平速度），预瞄时刻取 `flight + latency_ms`（曝光中点到云台到位含处理、串口、云台响应）；先用当前正面的板估算飞行时间，再按预计弹着时刻选板；`air_drag_k` 非 0 时用 $t=(e^{kd}-1)/(kv_0)$；`yaw_vel` / `pitch_vel` 与 `yaw_acc` / `pitch_acc` 对预瞄模型 5ms 中心差分（不用帧间差分，换板会出假尖峰）
+- **开火门**只在 `Tracking` 且角误差小于 90° 时允许计时。距离在配置范围内、弹着面偏差小于 `fire_miss_mm` 并连续满足 `fire_delay_ms` 才置 `shoot`。未确认、纯预测、丢失或对准条件中断都会立即停火并清零。恢复后从第一帧有效对准重新计时。无目标时按 `lost_hold_ms` 和 `return_deg_per_s` 停留、归零。
 - **通信**：收发定长帧 28/29 字节、帧头 `'DX'`、小端、CRC16（0x8408 / 0xFFFF）；非阻塞读写，`com_port` 留空即离线模式；详见 3.8
 - **可观测性**：八个测试工具按流水线切分；`solver_test` / `tracker_test` / `auto_aim_test` 看估计量，`camera_test` / `camera2_test` / `detector_test` / `detector2_test` 看原始结果，`aimer_test` 看开火门；配色统一收在 `viz.hpp`（只服务 `test/`），`calibration/` 就地画提示；PlotJuggler 键表见 3.9
 - **当前边界**：取流 → 检测 → 解算 → 跟踪 → 弹道 → 开火门 → 串口收发已闭环；`yaw_acc` / `pitch_acc` 二阶前馈已接；其余待标定项见文末
@@ -216,7 +235,7 @@ vision-engineering-lessons.md  工程经验笔记
 | `loop/` | `fps` |
 | `detector/` `solver/` | `armors` / `solved` |
 | `target/` | `x` `y` `z` `dist` `yaw_deg` `pitch_deg`（本帧观测） |
-| `predict/` | `dist` `theta_deg` `omega_deg` `ax` `az` |
+| `predict/` | `dist`（0 号板距离）`theta_deg` `omega_deg` `r0` `r1` `dy`（m）`state`（0 丢失、1 待确认、2 跟踪、3 纯预测）`unseen_ms` |
 | `tx/` | `mode` `shoot` `is_empty` `yaw_deg` `pitch_deg` `dist` `yaw_vel_deg` `pitch_vel_deg` `yaw_acc_deg` `pitch_acc_deg` |
 | `gimbal/` | `yaw_deg` `pitch_deg` `yaw_vel_deg` `pitch_vel_deg` `bullet_speed` |
 | `err/` | `yaw_deg` `pitch_deg`（`tx` 减 `gimbal`） |
@@ -228,12 +247,14 @@ vision-engineering-lessons.md  工程经验笔记
 
 `configs/auto_aim.yaml` 是唯一一份相机参数，也是生产总配置；`configs/geometry_test.yaml` 只放离线灯条回归的合成参数（与生产调参隔离）；`configs/calibration.yaml` 只放棋盘格几何。相机 2（D435）段只有 `d435_exposure_ms`（0 自动 / >0 手动 ms）。检测段 `detector` 选前后端，`model_path` 指引擎、`score_threshold` 是置信度下限；`detector: classic` 时灯条参数生效。
 
+从旧配置升级时需补齐跟踪段的新字段。`armor_radius` 作为两组半径的初值，`armor_radius_tolerance` 限制估计半径，板心关联距离改由 `track_max_distance_mm` 控制。`track_process_noise` 作用于三轴，单位 m²/s³，已移除 `track_jerk_noise`。跟踪参数由合成轨迹初选，实拍验证时先用只读的 `tracker_test` 查看两条圆周和状态变化。
+
 ## 4 未来优化方向
 
 - 现场标定：`latency_ms`（当前 12.0 是估值）、`fire_miss_mm` / `fire_delay_ms`、`solver_corner_sigma_px` / `solver_max_error_px`（当前 0.5 / 5.0，需实拍确认）、`track_measure_noise` / `track_yaw_noise`、`air_drag_k`（当前 0）
-- 整机建模：当前四块装甲板按同一水平面（同一半径、同一高度，90° 等角分布）建模；未考虑整机几何与高低板，后续需按整机模型适配不同高度/半径的装甲板
+- 整机建模：用实拍数据验证双半径、高度差的收敛时间和关联门限。当前假设四块板沿圆周 90° 均布，对向板等高、等半径
 - 自启动：还没有自启脚本与 `.desktop` 配置（可参考 sp_vision_25 的 `autostart.sh` + `screen` 方案）
 - 核实 `image_flip: 180` 与 `camera_matrix` 是否匹配
-- `Yolo` 的置信度与 `Armor::alive` 暂无消费者。两条检测路径共用解算阶段的重投影检查
+- `Tracker` 会跳过 `alive=false` 的板。两种检测器目前都沿用默认值 true，尚未从检测结果推断存活状态
 - 全工程 `clang-format -i` 未做
 

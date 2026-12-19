@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cmath>
 
 #include <Eigen/Core>
@@ -9,25 +10,37 @@
 namespace vision
 {
 
-// 跟踪结果：目标绕竖直轴旋转，装甲板绕中心做圆周运动，全为世界系
-struct Target
+enum class TrackState
 {
-    static constexpr int armor_count = 4; // 每台车固定 4 块装甲板，沿圆周 90° 均布
-
-    Eigen::Vector3d center = Eigen::Vector3d::Zero();       // 旋转中心
-    Eigen::Vector3d velocity = Eigen::Vector3d::Zero();     // 中心速度
-    Eigen::Vector3d acceleration = Eigen::Vector3d::Zero(); // 中心加速度，世界系
-    double radius = 0.0;                                    // 板到中心的水平距离，m
-    double theta = 0.0;                                     // 第一块板的方位角，rad，正为向右
-    double omega = 0.0;                                     // 旋转角速度，rad/s，正为向右转
-
-    Eigen::Vector3d armor(double t, int i = 0) const;           // 第 i 块板 t 秒后的位置
-    Eigen::Vector3d armor_velocity(double t, int i = 0) const;  // 第 i 块板 t 秒后的速度
-    double armor_yaw(double t, int i = 0) const;                // 第 i 块板 t 秒后的朝向
-    Eigen::Matrix3d armor_rotation(double t, int i = 0) const;  // 第 i 块板 t 秒后的完整姿态
+    Lost,
+    Detecting,
+    Tracking,
+    TempLost
 };
 
-// 相邻两块板的夹角，rad
+// 世界系 y 向下。0 号是建轨时的参考板，后续换板不改变编号。
+struct Target
+{
+    static constexpr int armor_count = 4;
+
+    Eigen::Vector3d center = Eigen::Vector3d::Zero(); // 两组板高度的中点
+    Eigen::Vector3d velocity = Eigen::Vector3d::Zero();
+    double theta = 0.0; // 0 号板方位角，rad
+    double omega = 0.0; // rad/s
+    std::array<double, 2> radii{}; // 0/2 号、1/3 号板的水平半径，m
+    double dy = 0.0; // 奇数组 y 减偶数组 y，m
+
+    TrackState state = TrackState::Lost;
+    double unseen_s = 0.0; // 距上次有效观测的时间
+
+    static int group(int i) { return i % 2 != 0 ? 1 : 0; }
+    static double height_factor(int i) { return group(i) ? 0.5 : -0.5; }
+    Eigen::Vector3d armor(double t, int i = 0) const;
+    Eigen::Vector3d armor_velocity(double t, int i = 0) const;
+    double armor_yaw(double t, int i = 0) const;
+    Eigen::Matrix3d armor_rotation(double t, int i = 0) const;
+};
+
 inline double plate_spacing() { return 2 * pi / Target::armor_count; }
 
 inline double Target::armor_yaw(double t, int i) const
@@ -38,15 +51,15 @@ inline double Target::armor_yaw(double t, int i) const
 inline Eigen::Vector3d Target::armor(double t, int i) const
 {
     const double a = armor_yaw(t, i);
-    const Eigen::Vector3d local = radius * Eigen::Vector3d(std::sin(a), 0.0, std::cos(a));
-    return center + velocity * t + 0.5 * acceleration * t * t + local; // 圆盘永远水平
+    const double r = radii[group(i)];
+    return center + velocity * t +
+           Eigen::Vector3d(r * std::sin(a), height_factor(i) * dy, r * std::cos(a));
 }
 
 inline Eigen::Vector3d Target::armor_velocity(double t, int i) const
 {
     const double a = armor_yaw(t, i);
-    const Eigen::Vector3d local = radius * omega * Eigen::Vector3d(std::cos(a), 0.0, -std::sin(a));
-    return velocity + acceleration * t + local;
+    return velocity + radii[group(i)] * omega * Eigen::Vector3d(std::cos(a), 0.0, -std::sin(a));
 }
 
 inline Eigen::Matrix3d Target::armor_rotation(double t, int i) const

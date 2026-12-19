@@ -1,6 +1,8 @@
 #include "tracker.hpp"
 
+#include <array>
 #include <cmath>
+#include <stdexcept>
 
 #include <Eigen/Cholesky>
 #include <yaml-cpp/yaml.h>
@@ -10,15 +12,28 @@ namespace vision
 
 Tracker::Tracker(const std::string &config_path)
 {
-    const YAML::Node yaml = YAML::LoadFile(config_path); // 缺少配置项或类型错误会抛异常
-    process_noise_ = yaml["track_process_noise"].as<double>();
-    jerk_noise_ = yaml["track_jerk_noise"].as<double>();
-    measure_noise_ = yaml["track_measure_noise"].as<double>();
-    yaw_noise_ = yaml["track_yaw_noise"].as<double>();
-    rotation_noise_ = yaml["track_rotation_noise"].as<double>();
-    radius_ = yaml["armor_radius"].as<double>() / 1000.0; // 配置写 mm，算的时候用 m
-    radius_tolerance_ = yaml["armor_radius_tolerance"].as<double>() / 1000.0;
-    max_lost_s_ = yaml["track_max_lost_ms"].as<double>() / 1000.0;
+    const YAML::Node yaml = YAML::LoadFile(config_path);
+    const auto positive = [&](const char *key)
+    {
+        const double value = yaml[key].as<double>();
+        if (!(value > 0 && std::isfinite(value)))
+            throw std::invalid_argument(std::string(key) + " 必须为有限正数");
+        return value;
+    };
+    process_noise_ = positive("track_process_noise");
+    measure_noise_ = positive("track_measure_noise");
+    yaw_noise_ = positive("track_yaw_noise");
+    rotation_noise_ = positive("track_rotation_noise");
+    radius_ = positive("armor_radius") / 1000.0;
+    radius_tolerance_ = positive("armor_radius_tolerance") / 1000.0;
+    geometry_sigma_ = positive("track_geometry_sigma_mm") / 1000.0;
+    max_dy_ = positive("track_max_dy_mm") / 1000.0;
+    max_distance_ = positive("track_max_distance_mm") / 1000.0;
+    max_angle_ = positive("track_max_angle_deg") * deg2rad;
+    max_lost_s_ = positive("track_max_lost_ms") / 1000.0;
+    confirm_frames_ = yaml["track_confirm_frames"].as<int>();
+    if (radius_tolerance_ >= radius_ || max_angle_ >= plate_spacing() / 2 || confirm_frames_ < 2)
+        throw std::invalid_argument("半径容差须小于半径，角度门限须小于半个板间角，确认至少两帧");
 }
 
 Target Tracker::current() const
@@ -26,164 +41,204 @@ Target Tracker::current() const
     Target target;
     target.center = x_.head<3>();
     target.velocity = x_.segment<3>(3);
-    target.acceleration = Eigen::Vector3d(x_(6), 0.0, x_(7)); // 竖直方向没有加速度状态
-    target.radius = radius_;
-    target.theta = x_(8);
-    target.omega = x_(9);
+    target.theta = x_(Theta);
+    target.omega = x_(Omega);
+    target.radii = {x_(R0), x_(R1)};
+    target.dy = x_(Dy);
+    target.state = state_;
+    target.unseen_s = std::chrono::duration<double>(last_ - last_seen_).count();
     return target;
 }
 
-std::optional<Target> Tracker::track(
-    const std::vector<Armor> &armors, std::chrono::steady_clock::time_point t)
+std::optional<Target> Tracker::track(const std::vector<Armor> &armors, Time t)
 {
-    if (!inited_)
+    if (state_ != TrackState::Lost)
     {
-        const Armor *first = nullptr; // 第一帧没有历史，取第一块解算成功的板
-        for (const auto &armor : armors)
+        if (t <= last_) // 重复或倒序帧不计入确认，也不做负时间预测
         {
-            if (!armor.solved)
-                continue;
-            first = &armor;
-            break;
-        }
-        if (!first)
+            state_ = TrackState::Lost;
             return std::nullopt;
+        }
+        if (std::chrono::duration<double>(t - last_seen_).count() > max_lost_s_)
+            state_ = TrackState::Lost; // 相机断帧后即使有观测也先重新建轨
+    }
 
-        x_.setZero();
-        x_(8) = first->yaw;                                // 板面角度直接给出装甲板在圆上的方位
-        x_.head<3>() = first->xyz - current().armor(0.0); // 圆心在板子身后一个半径
-        P_.setZero();
-        P_.diagonal() << 1, 1, 1, 100, 100, 100, 100, 100, 0.1, 25; // 速度、加速度、转速先不信
-        last_ = t;
-        last_seen_ = t;
-        inited_ = true;
-
-        return current(); // omega 保持 0，等第二帧才有转速
+    if (state_ == TrackState::Lost)
+    {
+        if (!initialize(armors))
+            return std::nullopt;
+        last_ = last_seen_ = t;
+        hits_ = 1;
+        state_ = TrackState::Detecting;
+        return current();
     }
 
     predict(std::chrono::duration<double>(t - last_).count());
     last_ = t;
-
-    const Eigen::Vector3d predicted = current().armor(0.0); // 预测的那块板在哪
-    const Armor *nearest = nullptr;
-    double nearest_sq = 0;
-    for (const auto &armor : armors)
+    if (associate(armors))
     {
-        if (!armor.solved)
-            continue;
-        const Eigen::Vector3d offset = armor.xyz - x_.head<3>();
-        if (std::abs(std::hypot(offset.x(), offset.z()) - radius_) > radius_tolerance_)
-            continue; // 不在这台机器人的圆上，多半是另一台
-        const double sq = (armor.xyz - predicted).squaredNorm();
-        if (!nearest || sq < nearest_sq)
-        {
-            nearest = &armor;
-            nearest_sq = sq;
-        }
+        last_seen_ = t;
+        if (hits_ < confirm_frames_)
+            ++hits_;
+        if (hits_ >= confirm_frames_)
+            state_ = TrackState::Tracking;
     }
-
-    if (!nearest)
+    else if (state_ == TrackState::Detecting)
     {
-        if (std::chrono::duration<double>(t - last_seen_).count() > max_lost_s_)
-        {
-            inited_ = false; // 丢太久，下块板重新起步
-            return std::nullopt;
-        }
-        return current(); // 短暂丢失就靠预测撑过去
+        state_ = TrackState::Lost; // 未确认的单帧检测不续跟
+        return std::nullopt;
     }
-
-    last_seen_ = t;
-    update(*nearest);
+    else
+        state_ = TrackState::TempLost;
     return current();
+}
+
+Eigen::Matrix4d Tracker::noise(const Armor &armor) const
+{
+    Eigen::Matrix4d R = armor.covariance;
+    R.diagonal().head<3>().array() += measure_noise_;
+    R(3, 3) += yaw_noise_;
+    return R;
+}
+
+static bool usable(const Armor &a)
+{
+    if (!a.solved || !a.alive || !a.xyz.allFinite() || !std::isfinite(a.yaw) ||
+        !a.covariance.allFinite() || !a.covariance.isApprox(a.covariance.transpose()))
+        return false;
+    const auto factor = a.covariance.ldlt();
+    return factor.info() == Eigen::Success && factor.isPositive();
+}
+
+bool Tracker::initialize(const std::vector<Armor> &armors)
+{
+    const Armor *first = nullptr;
+    for (const auto &a : armors)
+        if (usable(a) && (!first || a.xyz.squaredNorm() < first->xyz.squaredNorm()))
+            first = &a;
+    if (!first)
+        return false;
+
+    unit_ = first->unit;
+    x_.setZero();
+    x_(Theta) = first->yaw;
+    x_(R0) = x_(R1) = radius_;
+    const double s = std::sin(first->yaw), c = std::cos(first->yaw);
+    x_.head<3>() = first->xyz - radius_ * Eigen::Vector3d(s, 0, c);
+
+    // 先给 [板心, v, yaw, ω, r0, r1, dy] 赋协方差，再把板心变换到圆心。
+    // 保留圆心与半径、高差的相关性，单块静止板不能独立确定这些几何量。
+    P_.setZero();
+    const Eigen::Matrix4d R = noise(*first);
+    P_.topLeftCorner<3, 3>() = R.topLeftCorner<3, 3>();
+    P_.block<3, 1>(0, Theta) = R.topRightCorner<3, 1>();
+    P_.block<1, 3>(Theta, 0) = R.bottomLeftCorner<1, 3>();
+    P_(Theta, Theta) = R(3, 3);
+    P_.diagonal().segment<3>(3).setConstant(100);
+    P_(Omega, Omega) = 25;
+    P_.diagonal().segment<3>(R0).setConstant(geometry_sigma_ * geometry_sigma_);
+    Covariance J = Covariance::Identity();
+    J(0, Theta) = -radius_ * c;
+    J(2, Theta) = radius_ * s;
+    J(0, R0) = -s;
+    J(2, R0) = -c;
+    J(1, Dy) = -Target::height_factor(0);
+    P_ = J * P_ * J.transpose();
+    return true;
 }
 
 void Tracker::predict(double dt)
 {
-    // 圆心 x/z 匀加速、y 等速，转角按角速度推进
     Covariance F = Covariance::Identity();
-    F.block<3, 3>(0, 3) = dt * Eigen::Matrix3d::Identity();
-    F(0, 6) = dt * dt / 2; // ax 进 cx
-    F(2, 7) = dt * dt / 2; // az 进 cz
-    F(3, 6) = dt;          // ax 进 vx
-    F(5, 7) = dt;          // az 进 vz
-    F(8, 9) = dt;          // ω 进 θ
-
-    // x/z 用白噪声加加速度，y 用白噪声加速度，转角用白噪声角加速度
-    const double dt2 = dt * dt;
-    const double dt3 = dt2 * dt;
-    const double dt4 = dt3 * dt;
-    const double dt5 = dt4 * dt;
     Covariance Q = Covariance::Zero();
-    Q(0, 0) = jerk_noise_ * dt5 / 20;
-    Q(0, 3) = jerk_noise_ * dt4 / 8;
-    Q(0, 6) = jerk_noise_ * dt3 / 6;
-    Q(3, 0) = Q(0, 3);
-    Q(3, 3) = jerk_noise_ * dt3 / 3;
-    Q(3, 6) = jerk_noise_ * dt2 / 2;
-    Q(6, 0) = Q(0, 6);
-    Q(6, 3) = Q(3, 6);
-    Q(6, 6) = jerk_noise_ * dt;
-    Q(2, 2) = Q(0, 0); // z 轴与 x 轴同一块
-    Q(2, 5) = Q(0, 3);
-    Q(2, 7) = Q(0, 6);
-    Q(5, 2) = Q(3, 0);
-    Q(5, 5) = Q(3, 3);
-    Q(5, 7) = Q(3, 6);
-    Q(7, 2) = Q(6, 0);
-    Q(7, 5) = Q(6, 3);
-    Q(7, 7) = Q(6, 6);
-    Q(1, 1) = process_noise_ * dt3 / 3;
-    Q(1, 4) = process_noise_ * dt2 / 2;
-    Q(4, 1) = Q(1, 4);
-    Q(4, 4) = process_noise_ * dt;
-    Q(8, 8) = rotation_noise_ * dt3 / 3;
-    Q(8, 9) = rotation_noise_ * dt2 / 2;
-    Q(9, 8) = Q(8, 9);
-    Q(9, 9) = rotation_noise_ * dt;
-
+    const auto cv = [&](int pos, int vel, double q)
+    {
+        F(pos, vel) = dt;
+        Q(pos, pos) = q * dt * dt * dt / 3;
+        Q(pos, vel) = Q(vel, pos) = q * dt * dt / 2;
+        Q(vel, vel) = q * dt;
+    };
+    for (int axis = 0; axis < 3; ++axis)
+        cv(axis, axis + 3, process_noise_);
+    cv(Theta, Omega, rotation_noise_);
+    // r0、r1、dy 是同一台车的常量，只由观测修正。
     x_ = F * x_;
     P_ = F * P_ * F.transpose() + Q;
 }
 
-void Tracker::update(const Armor &armor)
+bool Tracker::associate(const std::vector<Armor> &armors)
 {
-    // 板面角度是 atan2 出来的，落在 ±π；状态里的转角一直在累加，先折到同一分支
-    double diff = std::remainder(armor.yaw - x_(8), 2 * pi);
-    if (std::abs(diff) > plate_spacing() / 2)
+    const Target predicted = current();
+    std::array<const Armor *, Target::armor_count> matches{};
+    std::array<double, Target::armor_count> scores{};
+    for (const auto &a : armors)
     {
-        x_(8) += diff; // 换板：转角直接对齐新板，转速不受影响
-        diff = 0.0;    // 这一帧已经对齐，不再用它修正转角
+        if (a.unit != unit_ || !usable(a))
+            continue;
+        for (int i = 0; i < Target::armor_count; ++i)
+        {
+            // 角度门限小于 45°，一个观测至多匹配一个编号。
+            const double angle = std::remainder(a.yaw - predicted.armor_yaw(0, i), 2 * pi);
+            if (std::abs(angle) > max_angle_)
+                continue;
+            const double distance_sq = (a.xyz - predicted.armor(0, i)).squaredNorm();
+            if (distance_sq > max_distance_ * max_distance_)
+                continue;
+            const double score = distance_sq / (max_distance_ * max_distance_) +
+                                 angle * angle / (max_angle_ * max_angle_);
+            if (!matches[i] || score < scores[i])
+            {
+                matches[i] = &a;
+                scores[i] = score;
+            }
+        }
     }
-    const double yaw = x_(8) + diff;
 
-    const double theta = x_(8);
-    const double s = std::sin(theta);
-    const double c = std::cos(theta);
+    // 同一先验做关联，按固定编号逐板重新线性化。重复框不重复更新。
+    bool matched = false;
+    for (int i = 0; i < Target::armor_count; ++i)
+        if (matches[i] && update(*matches[i], i))
+            matched = true;
+    return matched;
+}
 
-    // 观测是装甲板位置和板面角度，位置对转角有耦合
-    Eigen::Matrix<double, 4, 10> H = Eigen::Matrix<double, 4, 10>::Zero();
-    H.block<3, 3>(0, 0) = Eigen::Matrix3d::Identity();
-    H(0, 8) = radius_ * c;
-    H(2, 8) = -radius_ * s;
-    H(3, 8) = 1.0;
+bool Tracker::update(const Armor &armor, int i)
+{
+    const Target predicted = current();
+    const double angle = predicted.armor_yaw(0, i);
+    const double s = std::sin(angle), c = std::cos(angle);
+    const int radius = R0 + Target::group(i);
+    Eigen::Vector4d residual;
+    residual.head<3>() = armor.xyz - predicted.armor(0, i);
+    residual(3) = std::remainder(armor.yaw - angle, 2 * pi);
 
-    // 几何测量协方差已经在世界系，另加模型与安装误差的方差下限
-    Eigen::Matrix4d R = armor.covariance;
-    R.diagonal().head<3>().array() += measure_noise_;
-    R(3, 3) += yaw_noise_;
+    Eigen::Matrix<double, 4, N> H = Eigen::Matrix<double, 4, N>::Zero();
+    H.block<3, 3>(0, 0).setIdentity();
+    H(0, Theta) = x_(radius) * c;
+    H(2, Theta) = -x_(radius) * s;
+    H(3, Theta) = 1.0;
+    H(0, radius) = s;
+    H(2, radius) = c;
+    H(1, Dy) = Target::height_factor(i);
 
-    Eigen::Vector4d z;
-    z << armor.xyz, yaw;
-
-    Eigen::Vector4d h;
-    h << current().armor(0.0), x_(8);
-
+    const Eigen::Matrix4d R = noise(armor);
     const Eigen::Matrix4d S = H * P_ * H.transpose() + R;
-    const Eigen::Matrix<double, 10, 4> K = S.ldlt().solve(H * P_).transpose();
+    const auto factor = S.ldlt();
+    if (factor.info() != Eigen::Success || !factor.isPositive())
+        return false;
+    const Eigen::Matrix<double, N, 4> K = factor.solve(H * P_).transpose();
+    const State next = x_ + K * residual;
+    if (!next.allFinite() || std::abs(next(R0) - radius_) > radius_tolerance_ ||
+        std::abs(next(R1) - radius_) > radius_tolerance_ || std::abs(next(Dy)) > max_dy_)
+        return false;
 
-    x_ += K * (z - h);
     const Covariance A = Covariance::Identity() - K * H;
-    P_ = A * P_ * A.transpose() + K * R * K.transpose(); // Joseph 形式，保留对称性
+    const Covariance posterior = A * P_ * A.transpose() + K * R * K.transpose();
+    if (!posterior.allFinite())
+        return false;
+    x_ = next;
+    P_ = (posterior + posterior.transpose()) * 0.5;
+    return true;
 }
 
 } // namespace vision

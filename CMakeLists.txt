@@ -109,6 +109,14 @@ add_subdirectory(apps)
 # 离线回归，不需要相机与串口
 include(CTest)
 if(BUILD_TESTING)
+  add_executable(tracker_regression_test test/tracker_regression_test.cpp)
+  target_link_libraries(tracker_regression_test PRIVATE tracker aimer yaml-cpp)
+  add_test(NAME tracker_regression COMMAND tracker_regression_test ${CMAKE_SOURCE_DIR}/configs/auto_aim.yaml)
+
+  add_executable(tracker_motion_test test/tracker_motion_test.cpp)
+  target_link_libraries(tracker_motion_test PRIVATE tracker)
+  add_test(NAME tracker_motion COMMAND tracker_motion_test ${CMAKE_SOURCE_DIR}/configs/auto_aim.yaml)
+
   add_executable(geometry_test test/geometry_test.cpp)
   target_link_libraries(geometry_test PRIVATE detector solver tracker yaml-cpp)
   add_test(NAME geometry COMMAND geometry_test

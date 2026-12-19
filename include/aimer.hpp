@@ -42,7 +42,7 @@ class Aimer
     Command last_command_{};  // 最近一次发出的指令
     std::chrono::steady_clock::time_point last_target_{}; // 最后一次看到目标的时刻
     std::chrono::steady_clock::time_point last_call_{};   // 上一次调用时刻，用来算步长
-    std::chrono::steady_clock::time_point on_target_since_{}; // 连续对准的起点
+    std::optional<std::chrono::steady_clock::time_point> on_target_since_; // 连续对准的起点
 };
 
 } // namespace vision

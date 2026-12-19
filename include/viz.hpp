@@ -4,8 +4,25 @@
 
 #include <opencv2/imgproc.hpp>
 
+#include "target.hpp"
+
 namespace vision
 {
+
+inline const char *track_label(TrackState state)
+{
+    switch (state)
+    {
+    case TrackState::Detecting:
+        return "detecting";
+    case TrackState::Tracking:
+        return "tracking";
+    case TrackState::TempLost:
+        return "predicting";
+    default:
+        return "lost";
+    }
+}
 
 // 画面配色：绿检出 / 深绿滤波后 / 红击打位置
 inline const cv::Scalar color_detected(0, 255, 0);

@@ -92,8 +92,8 @@ int main(int, char *argv[])
         const double cmd_pitch_vel = command.pitch_vel * rad2deg;
         const double cmd_pitch_acc = command.pitch_acc * rad2deg;
         const int mode = vision::Gimbal::mode_of(command);
-        // 三态：跟踪中 / 丢失后仍接管（停留 + 归零）/ 两轴已归零交还云台
-        const char *state = command.is_empty ? (command.control ? "hold" : "return") : "track";
+        const char *state = tracked ? vision::track_label(tracked->state)
+                                    : (command.control ? "hold" : "return");
         const double time_s =
             std::chrono::duration<double>(frame.timestamp.time_since_epoch()).count();
 
@@ -109,7 +109,8 @@ int main(int, char *argv[])
             "\"target/yaw_deg\":%.3f,\"target/pitch_deg\":%.3f,"
             "\"predict/dist\":%.4f,"
             "\"predict/theta_deg\":%.3f,\"predict/omega_deg\":%.3f,"
-            "\"predict/ax\":%.2f,\"predict/az\":%.2f,"
+            "\"predict/r0\":%.4f,\"predict/r1\":%.4f,\"predict/dy\":%.4f,"
+            "\"predict/state\":%d,\"predict/unseen_ms\":%.1f,"
             "\"tx/mode\":%d,"
             "\"tx/yaw_deg\":%.3f,\"tx/pitch_deg\":%.3f,\"tx/dist\":%.4f,"
             "\"tx/yaw_vel_deg\":%.3f,\"tx/yaw_acc_deg\":%.3f,"
@@ -125,7 +126,9 @@ int main(int, char *argv[])
             tracked ? tracked->armor(0.0).norm() : 0.0,
             tracked ? tracked->theta * rad2deg : 0.0,
             tracked ? tracked->omega * rad2deg : 0.0,
-            tracked ? tracked->acceleration.x() : 0.0, tracked ? tracked->acceleration.z() : 0.0,
+            tracked ? tracked->radii[0] : 0.0, tracked ? tracked->radii[1] : 0.0,
+            tracked ? tracked->dy : 0.0, tracked ? static_cast<int>(tracked->state) : 0,
+            tracked ? tracked->unseen_s * 1000 : 0.0,
             mode, cmd_yaw, cmd_pitch,
             command.distance, cmd_yaw_vel, cmd_yaw_acc, cmd_pitch_vel, cmd_pitch_acc,
             command.shoot ? 1 : 0, command.is_empty ? 1 : 0, gimbal_yaw, gimbal_pitch,

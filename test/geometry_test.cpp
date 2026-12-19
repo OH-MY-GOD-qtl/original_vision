@@ -204,6 +204,36 @@ void check_covariance(vision::Solver &solver)
           "协方差没有转到世界系");
 }
 
+// 用 Solver 实际输出的四维协方差跑一次双板跟踪，覆盖相机姿态变化和不等帧间隔。
+void check_solved_track(vision::Solver &solver, const std::string &path)
+{
+    vision::Tracker tracker(path);
+    std::chrono::steady_clock::time_point t{};
+    std::optional<vision::Target> target;
+    for (int k = 0; k < 120; ++k)
+    {
+        solver.set_attitude(0.04 * std::sin(k * 0.02), 0.02 * std::cos(k * 0.03));
+        std::vector<Armor> armors(2);
+        for (int i = 0; i < 2; ++i)
+        {
+            const double yaw = (135 + 90 * i) * deg2rad;
+            const double r = i ? 0.28 : 0.2;
+            const Eigen::Vector3d xyz(r * std::sin(yaw), i ? 0.04 : -0.04, 3.2 + r * std::cos(yaw));
+            armors[i].corners = solver.project(xyz, yaw);
+            solver.solve(armors[i]);
+            check(armors[i].solved, "双板投影解算失败");
+        }
+        if (k == 0)
+            armors.resize(1); // 指定参考板
+        t += std::chrono::milliseconds(5 + k % 4);
+        target = tracker.track(armors, t);
+        check(target && target->unseen_s == 0, "未接收 Solver 的有效观测");
+    }
+    check(target->state == vision::TrackState::Tracking &&
+              std::abs(target->radii[1] - 0.28) < 0.01 && std::abs(target->dy - 0.08) < 0.01,
+          "Solver 到 Tracker 的几何量不一致");
+}
+
 double tracker_response(const std::string &path, double variance)
 {
     vision::Tracker tracker(path);
@@ -240,6 +270,7 @@ int main(int argc, char *argv[])
     check_noisy_pose(solver, nominal_pitch_deg + 15.0, 20); // 相对标称姿态多后仰 15°，自转 20°
     check_invalid(solver, config["solver_max_error_px"].as<double>());
     check_covariance(solver);
+    check_solved_track(solver, path);
     check_lightbars(argc == 3 ? argv[2] : "configs/geometry_test.yaml");
     check(tracker_response(path, 0) > tracker_response(path, 1), "未按观测协方差调整增益");
     return 0;

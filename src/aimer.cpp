@@ -51,6 +51,15 @@ Command Aimer::aim(
 {
     // 首帧 last_call_ 还是 epoch，dt 取 0，否则归零步长会大到一步到位
     const double dt = started_ ? std::chrono::duration<double>(t - last_call_).count() : 0.0;
+    if (started_ && t <= last_call_)
+    {
+        on_target_since_.reset();
+        started_ = false;
+        last_command_ = {};
+        last_command_.control = false;
+        last_command_.is_empty = true;
+        return last_command_;
+    }
     last_call_ = t;
 
     if (!started_) // 首帧把云台当前姿态当作原位，否则会直接下发 0,0 把云台拽走
@@ -58,7 +67,6 @@ Command Aimer::aim(
         last_command_.yaw = gimbal_yaw;
         last_command_.pitch = gimbal_pitch;
         last_target_ = t;
-        on_target_since_ = t;
         started_ = true;
     }
 
@@ -72,12 +80,17 @@ Command Aimer::aim(
         const Eigen::Vector3d dir_gimbal = direction_of(gimbal_yaw, gimbal_pitch);
         const double err = std::atan2(dir_cmd.cross(dir_gimbal).norm(), dir_cmd.dot(dir_gimbal));
         const double miss_m = last_command_.distance * std::tan(err);
-        const bool aimed = miss_m < fire_miss_m_ && last_command_.distance > fire_min_dist_m_ &&
+        const bool aimed = target->state == TrackState::Tracking && err < pi / 2 &&
+                           miss_m < fire_miss_m_ && last_command_.distance > fire_min_dist_m_ &&
                            last_command_.distance < fire_max_dist_m_;
         if (!aimed)
-            on_target_since_ = t; // 没对准就重新计时
-        const double aim_s = std::chrono::duration<double>(t - on_target_since_).count();
-        last_command_.shoot = aim_s >= fire_delay_s_;
+            on_target_since_.reset(); // 待确认和纯预测只跟随，不计入连续对准时间
+        else if (!on_target_since_)
+            on_target_since_ = t; // 恢复观测从这一帧开始计时
+        const double aim_s = on_target_since_
+                                 ? std::chrono::duration<double>(t - *on_target_since_).count()
+                                 : 0.0;
+        last_command_.shoot = aimed && aim_s >= fire_delay_s_;
         last_command_.miss = miss_m;
         last_command_.aim_s = aim_s;
         last_command_.is_empty = false;
@@ -86,7 +99,7 @@ Command Aimer::aim(
 
     last_command_.is_empty = true; // 目标丢了，但停留和归零仍由视觉接管
     last_command_.shoot = false;   // 丢目标立刻停火，别把上一帧的 mode 2 带下去
-    on_target_since_ = t;          // 丢失期不算对准时间，否则重新捕获会直接开火
+    on_target_since_.reset();
     last_command_.miss = 0.0;      // 停留期没有对准这回事，上屏也不该留旧值
     last_command_.aim_s = 0.0;
     last_command_.yaw_vel = 0.0;   // 没有目标就没有前馈，否则云台会按旧速度一直漂
@@ -110,9 +123,10 @@ Command Aimer::aim(
 Command Aimer::solve(const Target &target, double bullet_speed) const
 {
     // 先粗算飞行时间，按弹着时刻选正对相机的那块板
-    const double now_range = target.armor(0.0).norm();
+    const int visible = best_plate(target, 0.0); // 参考板可能已转到背面
+    const double now_range = target.armor(0.0, visible).norm();
     const double coarse = flight_time(air_drag_k_, now_range, bullet_speed);
-    const Eigen::Vector3d rough = target.armor(coarse + latency_s_);
+    const Eigen::Vector3d rough = target.armor(coarse + latency_s_, visible);
     const double rough_flight = flight_time(air_drag_k_, rough.norm(), bullet_speed);
     const int plate = best_plate(target, rough_flight + latency_s_);
 
