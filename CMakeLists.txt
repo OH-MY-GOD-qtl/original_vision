@@ -7,6 +7,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 find_package(OpenCV REQUIRED)
 find_package(Eigen3 REQUIRED)
 find_package(yaml-cpp REQUIRED)
+find_package(Threads REQUIRED)
 
 # TensorRT 与 CUDA 直接按库名找，不走 find_package(CUDAToolkit)：WSL 上那套探测要 10~25s
 set(CUDA_DIR /usr/local/cuda)
@@ -110,6 +111,15 @@ add_subdirectory(apps)
 # 离线回归，不需要相机与串口
 include(CTest)
 if(BUILD_TESTING)
+  add_executable(omni_view_test test/omni_view_test.cpp)
+  target_link_libraries(omni_view_test PRIVATE detector yaml-cpp)
+  add_test(NAME omni_view COMMAND omni_view_test
+    ${CMAKE_SOURCE_DIR}/configs/auto_aim.yaml ${CMAKE_SOURCE_DIR}/configs/geometry_test.yaml)
+
+  add_executable(omni_serial_test test/omni_serial_test.cpp)
+  target_link_libraries(omni_serial_test PRIVATE gimbal yaml-cpp Threads::Threads)
+  add_test(NAME omni_serial COMMAND omni_serial_test ${CMAKE_SOURCE_DIR}/configs/auto_aim.yaml)
+
   add_executable(yaw_frame_test test/yaw_frame_test.cpp)
   target_link_libraries(yaw_frame_test PRIVATE solver tracker aimer yaml-cpp)
   add_test(NAME yaw_frame COMMAND yaw_frame_test

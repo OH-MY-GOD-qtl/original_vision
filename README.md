@@ -108,17 +108,28 @@ trtexec --onnx=assets/yolo/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx \
 离线几何回归无需接相机或串口。合成灯条的颜色、传统检测参数和回退条件从 `configs/geometry_test.yaml` 读取。解算和跟踪读取 `configs/auto_aim.yaml`，其中的 `detector: model` 不会触发模型加载。测试覆盖灰度精修与整板回退、板面俯仰和自转、云台姿态变化、角点噪声、退化输入、协方差和跟踪增益。
 
 ```bash
+cmake -S . -B build -DBUILD_TESTING=ON
+cmake --build build --target geometry_test tracker_regression_test tracker_motion_test yaw_frame_test -j 4
 ctest --test-dir build -V -R '^(geometry|tracker_regression|tracker_motion|tracker_models|yaw_frame)$'
 ```
 
-跟踪回归也使用生产配置。运行前需启用 `BUILD_TESTING` 并编译测试目标。
+四个可执行文件对应五项 CTest 测试。`tracker_motion` 和 `tracker_models` 共用 [tracker_motion_test](test/tracker_motion_test.cpp)。
 
 - [`yaw_frame`](test/yaw_frame_test.cpp) 回放小 yaw 到达左右限位、大 yaw 接管和停止后的恢复。假设两轴同轴，3 m 单板固定在场地中。以接管为 0 ms，大 yaw 以 0.25 rad/s 转动 960 ms。分别模拟小 yaw 停在限位和等速反向回摆，两种动作均为开环假设。约 ±30° 的限位只用于 [测试配置](configs/geometry_test.yaml)，实机触发角和联动方式待确认。`yaw error` 表示当前指令与预计云台到位时刻静止板方向的角差。另用纯平移、单独自转、与参考系同向等速转动及反向转动检查 `omega`。单独运行可用 `ctest --test-dir build -V -R '^yaw_frame$'`。
 - `geometry` 还用双板投影验证从 Solver 到 Tracker 的协方差传递，图像间隔为 5～8 ms。另在 3/5/6 m 下各回放 1000 帧带噪角点，比较同一关联策略启用和禁用备选解时的丢失帧数，统计 yaw 误差 P99。
 - `tracker_regression` 检查固定编号、正负高差、双半径收敛、跨 ±π、同帧重复框、错误观测、断帧、重新确认和开火计时。全程只在内存中检查 Command。
 - `tracker_motion` 回放静止、匀速、匀加速、急停、等半径旋转、高低板旋转和边走边转七条合成轨迹。每条 1000 帧、间隔 6 ms，跳过前 250 帧后统计圆心位置、速度、150 ms 圆心外推的均方根误差以及急停后的最大水平偏差。另外独立计算四块板逐板误差的均方根、前 250 帧启动误差、首次连续 20 帧已确认且四板误差均低于 30 mm 的时刻、已接收观测的 NIS P95。另测同兵种交叉与随机时间间隔。测试阈值对应仓库默认参数，调整配置后需重新评估。
+- `tracker_models` 由 [CMakeLists.txt](CMakeLists.txt) 注册，使用 [test/motion_models.cmake](test/motion_models.cmake) 依次运行 `cv`、`adaptive`、`ca` 和 `imm`。它还检查噪声倍率、模型概率、加速度估计和超时重建。
 
-- `tracker_models` 在构建目录内生成四份配置，只替换 `track_motion_model`，回放相同轨迹并检查噪声倍率、模型概率、加速度估计和重建轨迹。下表为默认参数下逐板 150 ms 外推的均方根误差，单位 mm。前三列使用相同的固定扰动。最后一列为无噪声、水平加速度 0.8 m/s²、角加速度 2 rad/s² 的独立样例，按当帧可见板统计。
+#### 单独运行四模型对照
+
+```bash
+ctest --test-dir build -V -R '^tracker_models$'
+```
+
+**保留 `test/motion_models.cmake`**。它是受版本控制的测试脚本，生产程序不加载它。每次测试都从 [生产配置](configs/auto_aim.yaml) 读取参数，只替换 `track_motion_model`，将四份副本写入当前构建目录。默认构建目录下的 `motion_cv.yaml`、`motion_adaptive.yaml`、`motion_ca.yaml` 和 `motion_imm.yaml` 可在测试结束后删除，下次运行会自动重建。脚本不会回写生产配置。
+
+下表为默认参数下逐板 150 ms 外推的均方根误差，单位 mm。前三列使用相同的固定扰动。最后一列为无噪声、水平加速度 0.8 m/s²、角加速度 2 rad/s² 的独立样例，按当帧可见板统计。
 
 | 模型 | 匀加速 | 急停 | 平移并旋转 | 同时加速和加快旋转 |
 |---|---:|---:|---:|---:|
@@ -128,6 +139,8 @@ ctest --test-dir build -V -R '^(geometry|tracker_regression|tracker_motion|track
 | `imm` | 5.13 | 29.32 | 8.41 | 4.33 |
 
 在这些样例中，持续加速时 CA 更准，急停时 CV 误差更低。常规样例的创新较小，自适应倍率保持在 1，另有大创新用例验证它会生效。默认使用 `cv`。以上均为离线回归，不代表实机精度。
+
+#### 圆心误差的历史对照
 
 下表对比旧版 `b9b78e6` 和当前默认参数的合成回放。高低板样例的两组半径为 200/280 mm，高度差为 80 mm，旋转角速度为 5 rad/s。位置和外推误差均为圆心的均方根误差。参数选择也使用了这些轨迹，数据仅用于回归，实拍精度仍需验证。
 
@@ -139,9 +152,10 @@ ctest --test-dir build -V -R '^(geometry|tracker_regression|tracker_motion|track
 | 等半径旋转，位置误差 | 2.23 mm | 2.25 mm |
 | 急停后最大水平偏差 | 17.82 mm | 17.10 mm |
 
-标定工具：
+#### 标定工具
 
 ```bash
+./build/calibration/measurement_noise configs/auto_aim.yaml recording.avi  # 固定相机、静止单板录像
 ./build/calibration/detector_tuning configs/auto_aim.yaml  # classic 检测参数，ESC 退出
 ./build/calibration/thread_scan configs/auto_aim.yaml      # OpenCV 线程数扫描，填回 opencv_threads
 ./build/calibration/drag_fit configs/auto_aim.yaml 5,18    # 静止靶纵向偏差反解空气阻力系数 k
@@ -157,13 +171,13 @@ ctest --test-dir build -V -R '^(geometry|tracker_regression|tracker_motion|track
 ```
 apps/          总链路
 assets/        ONNX 模型（引擎按机器生成，不入库）
-calibration/   标定工具，一个文件一个标定
+calibration/   标定工具与静止单板噪声估计
 configs/       auto_aim.yaml 总配置、geometry_test.yaml 离线回归夹具、calibration.yaml 棋盘格几何
 include/       模块头与共享类型头
 src/           模块实现及内部算法，按模块编译
-test/          八个观察窗与离线几何、跟踪回归
+test/          八个观察窗与离线几何、跟踪回归，含 motion_models.cmake 对照脚本
 third_party/   海康 MVS SDK、RealSense SDK
-vision-engineering-lessons.md  工程经验笔记
+vision-engineering-lessons.md  本地个人工程笔记，由 .gitignore 排除
 ```
 
 ### 3.5 设计要点
@@ -261,21 +275,21 @@ vision-engineering-lessons.md  工程经验笔记
 | `tx/` | `mode` `shoot` `is_empty` `yaw_deg` `pitch_deg` `dist` `yaw_vel_deg` `pitch_vel_deg` `yaw_acc_deg` `pitch_acc_deg` |
 | `gimbal/` | `sample_gap_ms`（最近串口记录距曝光中点的时间，-1 表示无记录）`yaw_deg` `pitch_deg` `yaw_vel_deg` `pitch_vel_deg` `bullet_speed` |
 | `err/` | `yaw_deg` `pitch_deg`（`tx` 减 `gimbal`） |
-| `fire/` | `miss_mm` `miss_med_mm` `miss_max_mm` `err_deg` `aim_ms` `shoot`（`miss_med_mm` / `miss_max_mm` 只有 `aimer_test` 推） |
+| `fire/` | `miss_mm` `miss_med_mm` `miss_max_mm` `err_deg` `aim_ms` `shoot`（整组由 `aimer_test` 推送，该工具还推送 `tx/mode` 和 `tx/dist`） |
 
-`predict/theta_deg` 的单位为 °，`predict/omega_deg` 的单位为 °/s，`quality/omega_sigma_rad_s` 的单位为 rad/s。`gimbal/yaw_vel_deg` 记录小 yaw 轴角速度，`tx/yaw_vel_deg` 记录指令前馈角速度，两者的单位均为 °/s。没有解算结果时目标相关字段填 0，用 `solver/solved` 判断该段是否有效。
-
-### 静止单板噪声估计
-
-运行 `./build/calibration/measurement_noise configs/auto_aim.yaml recording.avi`。也可将文件名换为 `frames/%06d.png`。输入使用与 Camera 输出方向、分辨率和内参一致的画面。固定相机和单块板，按距离、侧视角分段录制，每段至少保留 100 帧有效样本。
-
-工具只接受单板解算帧，围绕圆均值展开 yaw，按角度门限排除明显错解。从样本协方差扣除平均解算协方差，输出横向、深度、yaw 的额外方差估计。零表示分辨不出额外噪声，配置仍须为正。先检查保留比例和多段结果，再用独立录像验证。静态重复性无法衡量系统偏差、运动模糊和时序误差，工具不会改写配置。
+`predict/theta_deg` 的单位为 °，`predict/omega_deg` 的单位为 °/s，`quality/omega_sigma_rad_s` 的单位为 rad/s。`gimbal/yaw_vel_deg` 记录小 yaw 轴角速度，`tx/yaw_vel_deg` 记录指令前馈角速度，两者的单位均为 °/s。`solver/` 和 `target/` 对应第一块成功解算的板的单帧首选解，跟踪器实际更新时可能选用备选解。`solver/solved` 表示本帧有解算结果，`quality/observed` 表示跟踪器接收了有效观测。短时漏检时仍可能有 `predict/` 数据。
 
 ### 3.10 配置
 
 `configs/auto_aim.yaml` 是唯一一份相机参数，也是生产总配置；`configs/geometry_test.yaml` 只放离线灯条回归的合成参数（与生产调参隔离）；`configs/calibration.yaml` 只放棋盘格几何。相机 2（D435）段只有 `d435_exposure_ms`（0 自动 / >0 手动 ms）。检测段 `detector` 选前后端，`model_path` 指引擎、`score_threshold` 是置信度下限；`detector: classic` 时灯条参数生效。
 
 从旧配置升级时需同步 [总配置](configs/auto_aim.yaml) 的跟踪段和 `fire_max_frame_gap_ms`。将原来的 `track_measure_noise` 分别填入 `track_lateral_noise` 和 `track_depth_noise` 可以保持原有位置方差。`track_process_noise` 为 CV 的加速度谱密度，单位 m²/s³。`track_jerk_noise` 为 CA 的加加速度谱密度，单位 m²/s⁵。配置会在构造时校验，包括未启用模型的字段。实拍验证时可先用只读的 `tracker_test` 查看两条圆周和状态变化。
+
+#### 静止单板噪声估计
+
+运行 `./build/calibration/measurement_noise configs/auto_aim.yaml recording.avi`。也可将文件名换为 `frames/%06d.png`。输入使用与 Camera 输出方向、分辨率和内参一致的画面。固定相机和单块板，按距离、侧视角分段录制，每段至少保留 100 帧有效样本。
+
+工具只接受单板解算帧，围绕圆均值展开 yaw，按角度门限排除明显错解。从样本协方差扣除平均解算协方差，输出横向、深度、yaw 的额外方差估计。零表示分辨不出额外噪声，配置仍须为正。先检查保留比例和多段结果，再用独立录像验证。静态重复性无法衡量系统偏差、运动模糊和时序误差，工具不会改写配置。
 
 ## 4 未来优化方向
 
