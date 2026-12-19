@@ -32,6 +32,12 @@ double length(const cv::RotatedRect &bar)
     return std::max(bar.size.width, bar.size.height);
 }
 
+// 灯条短边，与 OpenCV 的 width/height 约定无关
+double short_side(const cv::RotatedRect &bar)
+{
+    return std::min(bar.size.width, bar.size.height);
+}
+
 // 灯条倾角：长轴相对竖直方向，顺时针为正，范围 (-90, 90)
 double tilt(const cv::RotatedRect &bar)
 {
@@ -152,8 +158,7 @@ std::vector<cv::RotatedRect> Detector::find_lightbars(const cv::Mat &mask) const
         const cv::RotatedRect bar = cv::minAreaRect(contour);
         if (bar.size.width * bar.size.height < params_.min_lightbar_area)
             continue; // 面积太小，多半是噪点
-        const double short_side = std::min(bar.size.width, bar.size.height);
-        if (length(bar) < short_side * params_.min_lightbar_ratio)
+        if (length(bar) < short_side(bar) * params_.min_lightbar_ratio)
             continue; // 不够细长
         bars.push_back(bar);
     }
