@@ -171,7 +171,7 @@ vision-engineering-lessons.md  工程经验笔记
 - **关联**对同兵种的有效观测分别检查四块预测板的三维距离与 yaw 残差。每个编号只保留归一化残差平方和最小的观测，按编号逐板更新。换板只改变观测对应的编号，θ 始终指向 0 号板。半径超出 `armor_radius ± armor_radius_tolerance` 或绝对高度差超过 `track_max_dy_mm` 的更新会被拒绝。
 - **跟踪状态**从 `Detecting` 开始，连续命中 `track_confirm_frames` 帧后进入 `Tracking`。确认前漏检立即丢弃。确认后短时漏检进入 `TempLost`，只返回预测，`unseen_s` 记录距上次观测的秒数。超过 `track_max_lost_ms` 时先清除旧轨迹，当帧有观测即可重新建轨。重复或倒序时间戳会中断跟踪。`Lost` 返回空。
 - **瞄准**：两段式预瞄给初值，重力 $\frac{1}{2}gt^2$ 抬高瞄准点后按抬高后的弹道距离迭代 `flight` 至自洽（等价于倾斜弹道用仰角算水平速度），预瞄时刻取 `flight + latency_ms`（曝光中点到云台到位含处理、串口、云台响应）；先用当前正面的板估算飞行时间，再按预计弹着时刻选板；`air_drag_k` 非 0 时用 $t=(e^{kd}-1)/(kv_0)$；`yaw_vel` / `pitch_vel` 与 `yaw_acc` / `pitch_acc` 对预瞄模型 5ms 中心差分（不用帧间差分，换板会出假尖峰）
-- **开火门**只在 `Tracking` 且角误差小于 90° 时允许计时。距离在配置范围内、弹着面偏差小于 `fire_miss_mm` 并连续满足 `fire_delay_ms` 才置 `shoot`。未确认、纯预测、丢失或对准条件中断都会立即停火并清零。恢复后从第一帧有效对准重新计时。无目标时按 `lost_hold_ms` 和 `return_deg_per_s` 停留、归零。
+- **开火门**只在 `Tracking` 且角误差小于 90° 时允许计时。距离在配置范围内、弹着面偏差小于 `fire_miss_mm` 并连续满足 `fire_delay_ms` 才置 `shoot`。未确认、纯预测、丢失或对准条件中断都会立即停火并清零。相邻曝光中点间隔超过 `fire_max_frame_gap_ms`（默认 10 ms）时，即使仍在跟踪同一目标，也从恢复后第一帧有效对准重新计时。无目标时按 `lost_hold_ms` 和 `return_deg_per_s` 停留、归零。
 - **通信**：收发定长帧 28/29 字节、帧头 `'DX'`、小端、CRC16（0x8408 / 0xFFFF）；非阻塞读写，`com_port` 留空即离线模式；详见 3.8
 - **可观测性**：八个测试工具按流水线切分；`solver_test` / `tracker_test` / `auto_aim_test` 看估计量，`camera_test` / `camera2_test` / `detector_test` / `detector2_test` 看原始结果，`aimer_test` 看开火门；配色统一收在 `viz.hpp`（只服务 `test/`），`calibration/` 就地画提示；PlotJuggler 键表见 3.9
 - **当前边界**：取流 → 检测 → 解算 → 跟踪 → 弹道 → 开火门 → 串口收发已闭环；`yaw_acc` / `pitch_acc` 二阶前馈已接；其余待标定项见文末

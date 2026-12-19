@@ -149,15 +149,15 @@ void check_lifecycle(const std::string &path, int frames, Time::duration timeout
     check(!tracker.track({a}, t - 1ms), "倒序帧参与预测");
 }
 
-void check_fire(const std::string &path, int frames, double delay_ms)
+void check_fire(const std::string &path, int frames, double delay_ms, Time::duration max_gap)
 {
     Tracker tracker(path);
     Aimer aimer(path);
     Time t{};
     Command cmd;
-    const auto step = [&](bool observed, int ms = 6)
+    const auto step = [&](bool observed, Time::duration dt = 6ms)
     {
-        t += std::chrono::milliseconds(ms);
+        t += dt;
         const auto x =
             tracker.track(observed ? std::vector<Armor>{plate()} : std::vector<Armor>{}, t);
         cmd = aimer.aim(x, 23.0, cmd.yaw, cmd.pitch, t);
@@ -174,6 +174,15 @@ void check_fire(const std::string &path, int frames, double delay_ms)
         step(true);
         check(cmd.aim_s == 0, "确认期间提前计时");
     }
+    // 相机断帧时中间没有空检测帧，恢复后仍能关联到原轨迹。
+    const auto resumed = step(true, 60ms);
+    check(resumed && resumed->state == TrackState::Tracking && !cmd.shoot && cmd.aim_s == 0,
+          "短时断帧后应保留轨迹并重新计时");
+    step(true, max_gap);
+    check(cmd.aim_s == std::chrono::duration<double>(max_gap).count(),
+          "帧间隔恰好达上限时误清零");
+    step(true, max_gap + 1us);
+    check(!cmd.shoot && cmd.aim_s == 0, "短时断帧后沿用了部分对准时间");
     for (int k = 1; k <= std::ceil(delay_ms / 6); ++k)
     {
         step(true);
@@ -193,9 +202,12 @@ void check_fire(const std::string &path, int frames, double delay_ms)
     for (int k = 0; k < std::ceil(delay_ms / 6); ++k)
         step(true);
     check(cmd.shoot, "重捕后无法重新计时");
-    step(true, 500);
-    check(!cmd.shoot && cmd.aim_s == 0, "相机断帧后没有重新确认");
-    step(true, 0);
+    step(true, 60ms);
+    check(!cmd.shoot && cmd.aim_s == 0, "断帧恢复后沿用上次开火状态");
+    const auto restarted = step(true, 500ms);
+    check(restarted && restarted->state == TrackState::Detecting && !cmd.shoot && cmd.aim_s == 0,
+          "长时间断帧后没有重新确认");
+    step(true, 0ms);
     check(!cmd.control && !cmd.shoot && cmd.aim_s == 0, "重复帧未清除指令");
 }
 } // namespace
@@ -211,5 +223,8 @@ int main(int argc, char **argv)
     const std::chrono::duration<double, std::milli> timeout(
         config["track_max_lost_ms"].as<double>());
     check_lifecycle(argv[1], frames, std::chrono::round<Time::duration>(timeout));
-    check_fire(argv[1], frames, config["fire_delay_ms"].as<double>());
+    const std::chrono::duration<double, std::milli> max_gap(
+        config["fire_max_frame_gap_ms"].as<double>());
+    check_fire(argv[1], frames, config["fire_delay_ms"].as<double>(),
+               std::chrono::round<Time::duration>(max_gap));
 }

@@ -2,6 +2,7 @@
 #include "angle.hpp"
 
 #include <cmath>
+#include <stdexcept>
 
 #include <yaml-cpp/yaml.h>
 
@@ -41,6 +42,9 @@ Aimer::Aimer(const std::string &config_path)
     latency_s_ = yaml["latency_ms"].as<double>() / 1000.0;
     fire_miss_m_ = yaml["fire_miss_mm"].as<double>() / 1000.0;
     fire_delay_s_ = yaml["fire_delay_ms"].as<double>() / 1000.0;
+    fire_max_frame_gap_s_ = yaml["fire_max_frame_gap_ms"].as<double>() / 1000.0;
+    if (!std::isfinite(fire_max_frame_gap_s_) || fire_max_frame_gap_s_ <= 0)
+        throw std::invalid_argument("fire_max_frame_gap_ms 必须为有限正数");
     fire_min_dist_m_ = yaml["fire_min_dist_mm"].as<double>() / 1000.0;
     fire_max_dist_m_ = yaml["fire_max_dist_mm"].as<double>() / 1000.0;
 }
@@ -85,8 +89,8 @@ Command Aimer::aim(
                            last_command_.distance < fire_max_dist_m_;
         if (!aimed)
             on_target_since_.reset(); // 待确认和纯预测只跟随，不计入连续对准时间
-        else if (!on_target_since_)
-            on_target_since_ = t; // 恢复观测从这一帧开始计时
+        else if (!on_target_since_ || dt > fire_max_frame_gap_s_)
+            on_target_since_ = t; // 断帧后轨迹可能仍有效，连续对准从恢复帧重新计时
         const double aim_s = on_target_since_
                                  ? std::chrono::duration<double>(t - *on_target_since_).count()
                                  : 0.0;

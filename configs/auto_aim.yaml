@@ -77,6 +77,7 @@ latency_ms: 12.0            # 曝光中点到云台到位的延迟，ms，打运
 # 光轴偏差折算到弹着平面上的偏移距离小于 fire_miss_mm，且连续保持 fire_delay_ms 才置 mode 2
 fire_miss_mm: 60.0          # 弹着点对板心的偏差，mm；板面半宽约 70、后仰投影半高约 60，60 贴纵向边缘，整面计命中
 fire_delay_ms: 50.0
+fire_max_frame_gap_ms: 10.0 # 相邻曝光中点间隔超过此值就重新计时，正常约 6.05 ms，丢一帧约 12.09 ms
 fire_min_dist_mm: 500.0
 fire_max_dist_mm: 7000.0    # min_lightbar_area 对应 6.29m，留一点余量
 
