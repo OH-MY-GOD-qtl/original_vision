@@ -24,8 +24,16 @@ Tracker::Tracker(const std::string &config_path)
     const auto model = yaml["track_motion_model"].as<std::string>();
     if (model == "adaptive")
         model_ = Model::Adaptive;
+    else if (model == "ca")
+        model_ = Model::CA;
+    else if (model == "imm")
+        model_ = Model::IMM;
     else if (model != "cv")
         throw std::invalid_argument("未知运动模型 " + model);
+    jerk_noise_ = positive("track_jerk_noise");
+    angular_jerk_noise_ = positive("track_angular_jerk_noise");
+    cv_to_ca_ = positive("track_cv_to_ca");
+    ca_to_cv_ = positive("track_ca_to_cv");
     adaptive_tau_ = positive("track_adaptive_tau_ms") / 1000.0;
     adaptive_max_ = positive("track_adaptive_max_scale");
     if (adaptive_max_ < 1)
@@ -59,19 +67,24 @@ Tracker::Tracker(const std::string &config_path)
 
 Target Tracker::current() const
 {
+    const auto &x = estimate_.x;
+    const auto &P = estimate_.P;
     Target target;
-    target.center = x_.head<3>();
-    target.velocity = x_.segment<3>(3);
-    target.theta = x_(Theta);
-    target.omega = x_(Omega);
-    target.radii = {x_(R0), x_(R1)};
-    target.dy = x_(Dy);
+    target.acceleration = estimate_.acceleration.head<3>();
+    target.alpha = estimate_.acceleration(3);
+    target.quality.ca_weight = ca_weight_;
+    target.center = x.head<3>();
+    target.velocity = x.segment<3>(3);
+    target.theta = x(Theta);
+    target.omega = x(Omega);
+    target.radii = {x(R0), x(R1)};
+    target.dy = x(Dy);
     target.state = state_;
     target.unseen_s = std::chrono::duration<double>(last_ - last_seen_).count();
     auto &quality = target.quality;
-    quality.radius_sigma = {std::sqrt(P_(R0, R0)), std::sqrt(P_(R1, R1))};
-    quality.dy_sigma = std::sqrt(P_(Dy, Dy));
-    quality.omega_sigma = std::sqrt(P_(Omega, Omega));
+    quality.radius_sigma = {std::sqrt(P(R0, R0)), std::sqrt(P(R1, R1))};
+    quality.dy_sigma = std::sqrt(P(Dy, Dy));
+    quality.omega_sigma = std::sqrt(P(Omega, Omega));
     quality.geometry_ready = quality.radius_sigma[0] < geometry_ready_sigma_ &&
                              quality.radius_sigma[1] < geometry_ready_sigma_ &&
                              quality.dy_sigma < geometry_ready_sigma_;
@@ -177,51 +190,34 @@ bool Tracker::initialize(const std::vector<Armor> &armors)
     stats_.accepted = 1;
     noise_scale_ = 1.0;
     unit_ = first->unit;
-    x_.setZero();
-    x_(Theta) = first->yaw;
-    x_(R0) = x_(R1) = radius_;
+    estimate_ = {};
+    auto &x = estimate_.x;
+    auto &P = estimate_.P;
+    x(Theta) = first->yaw;
+    x(R0) = x(R1) = radius_;
     const double s = std::sin(first->yaw), c = std::cos(first->yaw);
-    x_.head<3>() = first->xyz - radius_ * Eigen::Vector3d(s, 0, c);
+    x.head<3>() = first->xyz - radius_ * Eigen::Vector3d(s, 0, c);
 
     // 先给 [板心, v, yaw, ω, r0, r1, dy] 赋协方差，再把板心变换到圆心。
     // 保留圆心与半径、高差的相关性，单块静止板不能独立确定这些几何量。
-    P_.setZero();
+    P.setZero();
     const Eigen::Matrix4d R = noise(*first);
-    P_.topLeftCorner<3, 3>() = R.topLeftCorner<3, 3>();
-    P_.block<3, 1>(0, Theta) = R.topRightCorner<3, 1>();
-    P_.block<1, 3>(Theta, 0) = R.bottomLeftCorner<1, 3>();
-    P_(Theta, Theta) = R(3, 3);
-    P_.diagonal().segment<3>(3).setConstant(100);
-    P_(Omega, Omega) = 25;
-    P_.diagonal().segment<3>(R0).setConstant(geometry_sigma_ * geometry_sigma_);
+    P.topLeftCorner<3, 3>() = R.topLeftCorner<3, 3>();
+    P.block<3, 1>(0, Theta) = R.topRightCorner<3, 1>();
+    P.block<1, 3>(Theta, 0) = R.bottomLeftCorner<1, 3>();
+    P(Theta, Theta) = R(3, 3);
+    P.diagonal().segment<3>(3).setConstant(100);
+    P(Omega, Omega) = 25;
+    P.diagonal().segment<3>(R0).setConstant(geometry_sigma_ * geometry_sigma_);
     Covariance J = Covariance::Identity();
     J(0, Theta) = -radius_ * c;
     J(2, Theta) = radius_ * s;
     J(0, R0) = -s;
     J(2, R0) = -c;
     J(1, Dy) = -Target::height_factor(0);
-    P_ = J * P_ * J.transpose();
+    P = J * P * J.transpose();
+    start_motion();
     return true;
-}
-
-void Tracker::predict(double dt)
-{
-    Covariance F = Covariance::Identity();
-    Covariance Q = Covariance::Zero();
-    const auto cv = [&](int pos, int vel, double q)
-    {
-        q *= noise_scale_;
-        F(pos, vel) = dt;
-        Q(pos, pos) = q * dt * dt * dt / 3;
-        Q(pos, vel) = Q(vel, pos) = q * dt * dt / 2;
-        Q(vel, vel) = q * dt;
-    };
-    for (int axis = 0; axis < 3; ++axis)
-        cv(axis, axis + 3, process_noise_);
-    cv(Theta, Omega, rotation_noise_);
-    // r0、r1、dy 是同一台车的常量，只由观测修正。
-    x_ = F * x_;
-    P_ = F * P_ * F.transpose() + Q;
 }
 
 bool Tracker::associate(const std::vector<Armor> &armors)
@@ -269,7 +265,7 @@ bool Tracker::associate(const std::vector<Armor> &armors)
                 if ((delta - depth * ray).squaredNorm() / base + depth * depth / limit > 1)
                     return;
                 nearby = true;
-                const auto obs = observe(pose, i);
+                const auto obs = observe(estimate_, pose, i);
                 const auto factor = obs.S.ldlt();
                 if (factor.info() != Eigen::Success || (factor.vectorD().array() <= 0).any())
                     return;
@@ -324,48 +320,70 @@ bool Tracker::associate(const std::vector<Armor> &armors)
     return stats_.accepted > 0;
 }
 
-Tracker::Observation Tracker::observe(const ArmorPose &armor, int i) const
+Tracker::Observation Tracker::observe(const Estimate &estimate, const ArmorPose &armor, int i) const
 {
-    const Target predicted = current();
-    const double angle = predicted.armor_yaw(0, i);
+    const auto &x = estimate.x;
+    const auto &P = estimate.P;
+    const double angle = x(Theta) + i * plate_spacing();
     const double s = std::sin(angle), c = std::cos(angle);
     const int radius = R0 + Target::group(i);
     Eigen::Vector4d residual;
-    residual.head<3>() = armor.xyz - predicted.armor(0, i);
+    residual.head<3>() = armor.xyz - x.head<3>() -
+        Eigen::Vector3d(x(radius) * s, Target::height_factor(i) * x(Dy), x(radius) * c);
     residual(3) = std::remainder(armor.yaw - angle, 2 * pi);
 
     Eigen::Matrix<double, 4, N> H = Eigen::Matrix<double, 4, N>::Zero();
     H.block<3, 3>(0, 0).setIdentity();
-    H(0, Theta) = x_(radius) * c;
-    H(2, Theta) = -x_(radius) * s;
+    H(0, Theta) = x(radius) * c;
+    H(2, Theta) = -x(radius) * s;
     H(3, Theta) = 1.0;
     H(0, radius) = s;
     H(2, radius) = c;
     H(1, Dy) = Target::height_factor(i);
 
     const Eigen::Matrix4d R = noise(armor);
-    const Eigen::Matrix4d S = H * P_ * H.transpose() + R;
+    const Eigen::Matrix4d S = H * P * H.transpose() + R;
     return {residual, H, R, S};
 }
 
-bool Tracker::update(const ArmorPose &armor, int i)
+bool Tracker::correct(Estimate &estimate, const ArmorPose &armor, int i, double &log_likelihood) const
 {
-    const auto [residual, H, R, S] = observe(armor, i);
+    auto &x = estimate.x;
+    auto &P = estimate.P;
+    const auto [residual, H, R, S] = observe(estimate, armor, i);
     const auto factor = S.ldlt();
-    if (factor.info() != Eigen::Success || !factor.isPositive())
+    if (factor.info() != Eigen::Success || (factor.vectorD().array() <= 0).any())
         return false;
-    const Eigen::Matrix<double, N, 4> K = factor.solve(H * P_).transpose();
-    const State next = x_ + K * residual;
+    log_likelihood = -0.5 * (residual.dot(factor.solve(residual)) +
+                             factor.vectorD().array().log().sum());
+    if (!std::isfinite(log_likelihood))
+        return false;
+    const Cross K = factor.solve(H * P).transpose();
+    const State next = x + K * residual;
     if (!next.allFinite() || std::abs(next(R0) - radius_) > radius_tolerance_ ||
         std::abs(next(R1) - radius_) > radius_tolerance_ || std::abs(next(Dy)) > max_dy_)
         return false;
 
     const Covariance A = Covariance::Identity() - K * H;
-    const Covariance posterior = A * P_ * A.transpose() + K * R * K.transpose();
+    const Covariance posterior = A * P * A.transpose() + K * R * K.transpose();
     if (!posterior.allFinite())
         return false;
-    x_ = next;
-    P_ = (posterior + posterior.transpose()) * 0.5;
+    if (model_ == Model::CA || model_ == Model::IMM)
+    {
+        // 观测不直接依赖加速度，额外四行增益来自交叉协方差。
+        const Eigen::Matrix4d gain = factor.solve(H * estimate.cross).transpose();
+        const Eigen::Vector4d acceleration = estimate.acceleration + gain * residual;
+        const Eigen::Matrix4d variance = estimate.variance - gain * S * gain.transpose();
+        const Cross cross = A * estimate.cross;
+        if (!acceleration.allFinite() || !variance.allFinite() || !cross.allFinite() ||
+            (variance.diagonal().array() < 0).any())
+            return false;
+        estimate.acceleration = acceleration;
+        estimate.variance = (variance + variance.transpose()) * 0.5;
+        estimate.cross = cross;
+    }
+    x = next;
+    P = (posterior + posterior.transpose()) * 0.5;
     return true;
 }
 

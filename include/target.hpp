@@ -24,6 +24,7 @@ struct TrackQuality
     std::array<double, 2> radius_sigma{}; // m
     double dy_sigma = 0.0;                // m
     double omega_sigma = 0.0;             // rad/s
+    double ca_weight = 0.0;             // 匀加速模型后验概率
     double noise_scale = 1.0;           // 下一帧预测的过程噪声倍率
     double nis = 0.0;                     // 本帧成功更新中的最大先验 NIS
     bool geometry_ready = false;
@@ -38,6 +39,8 @@ struct Target
 
     Eigen::Vector3d center = Eigen::Vector3d::Zero(); // 两组板高度的中点
     Eigen::Vector3d velocity = Eigen::Vector3d::Zero();
+    Eigen::Vector3d acceleration = Eigen::Vector3d::Zero(); // m/s²
+    double alpha = 0.0; // rad/s²
     double theta = 0.0; // 0 号板方位角，rad
     double omega = 0.0; // rad/s
     std::array<double, 2> radii{}; // 0/2 号、1/3 号板的水平半径，m
@@ -59,21 +62,22 @@ inline double plate_spacing() { return 2 * pi / Target::armor_count; }
 
 inline double Target::armor_yaw(double t, int i) const
 {
-    return theta + omega * t + i * plate_spacing();
+    return theta + omega * t + 0.5 * alpha * t * t + i * plate_spacing();
 }
 
 inline Eigen::Vector3d Target::armor(double t, int i) const
 {
     const double a = armor_yaw(t, i);
     const double r = radii[group(i)];
-    return center + velocity * t +
+    return center + velocity * t + 0.5 * acceleration * t * t +
            Eigen::Vector3d(r * std::sin(a), height_factor(i) * dy, r * std::cos(a));
 }
 
 inline Eigen::Vector3d Target::armor_velocity(double t, int i) const
 {
     const double a = armor_yaw(t, i);
-    return velocity + radii[group(i)] * omega * Eigen::Vector3d(std::cos(a), 0.0, -std::sin(a));
+    return velocity + acceleration * t +
+           radii[group(i)] * (omega + alpha * t) * Eigen::Vector3d(std::cos(a), 0.0, -std::sin(a));
 }
 
 inline Eigen::Matrix3d Target::armor_rotation(double t, int i) const

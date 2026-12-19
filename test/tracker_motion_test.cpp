@@ -139,6 +139,47 @@ void check_crossing(const std::string &config)
             throw std::runtime_error("不等间隔同类交叉时丢失或串轨");
     }
 }
+// 同时施加水平加速度和角加速度，跨 ±π 并多次换板。
+void check_acceleration(const std::string &config, const std::string &model)
+{
+    Tracker tracker(config);
+    std::chrono::steady_clock::time_point start{};
+    double sq = 0, weight = 0, min_weight = 1, max_weight = 0;
+    for (int k = 0; k < 600; ++k)
+    {
+        const double t = k * 0.006;
+        const double theta = pi + t * t;
+        const int i = static_cast<int>(std::round((pi - theta) / (pi / 2)));
+        const auto truth = [i](double s)
+        {
+            const double yaw = pi + s * s + i * pi / 2;
+            return Eigen::Vector3d(0.4 * s * s + 0.2 * std::sin(yaw), 0, 3.2 + 0.2 * std::cos(yaw));
+        };
+        Armor a;
+        a.solved = true;
+        a.xyz = truth(t);
+        a.yaw = std::remainder(theta + i * pi / 2, 2 * pi);
+        const auto x = tracker.track({a}, start + std::chrono::milliseconds(6 * k));
+        if (!x || !x->quality.observed || !x->acceleration.allFinite() ||
+            !std::isfinite(x->alpha) || !std::isfinite(x->quality.ca_weight))
+            throw std::runtime_error("加速中断或模型状态无效");
+        weight = x->quality.ca_weight;
+        min_weight = std::min(min_weight, weight);
+        max_weight = std::max(max_weight, weight);
+        if (k >= 300)
+            sq += (x->armor(0.15, i) - truth(t + 0.15)).squaredNorm();
+        if (model == "ca" && k == 599 &&
+            (std::abs(x->alpha - 2) > 0.1 || std::abs(x->acceleration.x() - 0.8) > 0.05))
+            throw std::runtime_error("加速度未收敛");
+    }
+    const double error = std::sqrt(sq / 300);
+    std::printf("%s accelerating 150ms %.2f mm, CA probability %.4f..%.4f\n",
+                model.c_str(), error * 1000, min_weight, max_weight);
+    if (error > 0.05 || (model == "ca" && (weight != 1 || error > 0.005)) ||
+        (model == "imm" && !(0 < min_weight && min_weight < max_weight && max_weight < 1)))
+        throw std::runtime_error("加速度外推或混合概率异常");
+}
+
 // 受控创新、空帧和超时重建。拒绝的离群值不应推高下一次预测的噪声。
 void check_adaptive(const std::string &config, const std::string &model)
 {
@@ -171,7 +212,10 @@ int main(int argc, char **argv)
     if (argc != 2 && argc != 3)
         return 1;
     if (argc == 3)
+    {
         check_adaptive(argv[1], argv[2]);
+        check_acceleration(argv[1], argv[2]);
+    }
     check_crossing(argv[1]);
     replay(argv[1], {"static", 0, 0, 0, 0.2, 0, false});
     replay(argv[1], {"linear", 0.5, 0, 0, 0.2, 0, false});

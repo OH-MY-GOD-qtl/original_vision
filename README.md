@@ -107,7 +107,7 @@ trtexec --onnx=assets/yolo/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx \
 离线几何回归无需接相机或串口。合成灯条的颜色、传统检测参数和回退条件从 `configs/geometry_test.yaml` 读取。解算和跟踪读取 `configs/auto_aim.yaml`，其中的 `detector: model` 不会触发模型加载。测试覆盖灰度精修与整板回退、板面俯仰和自转、云台姿态变化、角点噪声、退化输入、协方差和跟踪增益。
 
 ```bash
-ctest --test-dir build -V -R '^(geometry|tracker_regression|tracker_motion)$'
+ctest --test-dir build -V -R '^(geometry|tracker_regression|tracker_motion|tracker_models)$'
 ```
 
 跟踪回归也使用生产配置。运行前需启用 `BUILD_TESTING` 并编译测试目标。
@@ -115,6 +115,17 @@ ctest --test-dir build -V -R '^(geometry|tracker_regression|tracker_motion)$'
 - `geometry` 还用双板投影验证从 Solver 到 Tracker 的协方差传递，图像间隔为 5～8 ms。另在 3/5/6 m 下各回放 1000 帧带噪角点，比较同一关联策略启用和禁用备选解时的丢失帧数，统计 yaw 误差 P99。
 - `tracker_regression` 检查固定编号、正负高差、双半径收敛、跨 ±π、同帧重复框、错误观测、断帧、重新确认和开火计时。全程只在内存中检查 Command。
 - `tracker_motion` 回放静止、匀速、匀加速、急停、等半径旋转、高低板旋转和边走边转七条合成轨迹。每条 1000 帧、间隔 6 ms，跳过前 250 帧后统计圆心位置、速度、150 ms 圆心外推的均方根误差以及急停后的最大水平偏差。另外独立计算四块板逐板误差的均方根、前 250 帧启动误差、首次连续 20 帧已确认且四板误差均低于 30 mm 的时刻、已接收观测的 NIS P95。另测同兵种交叉与随机时间间隔。测试阈值对应仓库默认参数，调整配置后需重新评估。
+
+- `tracker_models` 在构建目录内生成四份配置，只替换 `track_motion_model`，回放相同轨迹并检查噪声倍率、模型概率、加速度估计和重建轨迹。下表为默认参数下逐板 150 ms 外推的均方根误差，单位 mm。前三列使用相同的固定扰动。最后一列为无噪声、水平加速度 0.8 m/s²、角加速度 2 rad/s² 的独立样例，按当帧可见板统计。
+
+| 模型 | 匀加速 | 急停 | 平移并旋转 | 同时加速和加快旋转 |
+|---|---:|---:|---:|---:|
+| `cv` | 9.69 | 23.75 | 12.85 | 17.84 |
+| `adaptive` | 9.69 | 23.75 | 12.85 | 17.84 |
+| `ca` | 4.40 | 33.45 | 8.16 | 0.07 |
+| `imm` | 5.13 | 29.32 | 8.41 | 4.33 |
+
+在这些样例中，持续加速时 CA 更准，急停时 CV 误差更低。常规样例的创新较小，自适应倍率保持在 1，另有大创新用例验证它会生效。默认使用 `cv`。以上均为离线回归，不代表实机精度。
 
 下表对比旧版 `b9b78e6` 和当前默认参数的合成回放。高低板样例的两组半径为 200/280 mm，高度差为 80 mm，旋转角速度为 5 rad/s。位置和外推误差均为圆心的均方根误差。参数选择也使用了这些轨迹，数据仅用于回归，实拍精度仍需验证。
 
@@ -166,8 +177,9 @@ vision-engineering-lessons.md  工程经验笔记
 - **测量权重**从 `Armor::covariance` 出发，按世界系光心到板心的单位方向，分别给垂直视线的两个轴、深度和 yaw 加上 `track_lateral_noise`、`track_depth_noise`、`track_yaw_noise`。保留原有相关性。位置两项暂沿用原方差 0.01 m²，尚未实测。
 - **模块边界**：一个模块一个静态库（target 名 = 模块名），构造函数只收 `config_path`；耦合只经共享类型头（`Frame` / `Armor` / `Target` / `Command` / `angle` / `viz`）；解算失败沿 `Armor::solved` 传递，丢失超时返回 `nullopt`；相机 SDK 头只在 `camera.cpp` / `camera2.cpp` 包含（头里前置声明）；只有 `apps/auto_aim` 与 `auto_aim_test` 调 `Gimbal::send`
 - **配置与算法**：`configs/auto_aim.yaml` 是生产可调参数唯一数据源（曝光、检测、内参、手眼、跟踪、瞄准、串口），缺项或类型错误直接抛异常；离线灯条回归用独立夹具 `configs/geometry_test.yaml`，不跟随生产调参；固定几何（4 块板、90° 间距）写在 `Target::armor_count`；`DetectorParams` 定义一次，生产链路与 `detector_tuning` 共用；检测四步公开只为调参；`center_of`、角度换算、`plate_spacing` 等重复实现收口到共享头
-- **跟踪模型**采用 11 维 EKF `[cx cy cz vx vy vz θ ω r0 r1 dy]`。圆心匀速，转角匀角速度，三轴加速度及角加速度分别作为连续白噪声。半径和高度差在预测时保持不变。观测仍是世界系 `[x,y,z,yaw]`。
+- **跟踪模型**默认采用 11 维 EKF `[cx cy cz vx vy vz θ ω r0 r1 dy]`。圆心匀速，转角匀角速度，三轴加速度及角加速度分别作为连续白噪声。半径和高度差在预测时保持不变。观测仍是世界系 `[x,y,z,yaw]`。
 - **过程噪声**默认固定。设置 `track_motion_model: adaptive` 可按本帧已接收观测的平均 NIS 除以 4，限制在 1 至 `track_adaptive_max_scale` 倍后按时间常数平滑，用于下一帧预测。无匹配时倍率回落。通过 `quality/noise_scale` 检查。
+- **可选运动模型**在 `src/tracker_motion.cpp` 实现。`ca` 增加三轴加速度和角加速度，使用白噪声加加速度的积分协方差。`imm` 让 CV 和 CA 按转移率与实际帧间隔交互，使用融合先验统一关联，再以各分支的创新似然更新概率。两支使用相同板号和观测，任一更新越界时放弃本次更新。输出加速度参与位置、朝向及速度外推。通过 `quality/ca_weight` 查看 CA 概率。
 - **板号和几何**在每次建轨时重新确定。取最近的有效板为 0 号，沿 yaw 正向每 90° 编一块。0/2 号半径为 `r0`，1/3 号为 `r1`。世界系 y 向下，`cy` 是两组板的中间高度，`dy = y奇 − y偶`。偶数组在 `cy − dy/2`，奇数组在 `cy + dy/2`。只见一块静止板时无法唯一确定圆心与半径，未观测到的几何量依赖初值。
 - **关联**先检查同兵种、角度和位置。横向门限为 180 mm，沿视线方向按解算方差放宽，最大 450 mm。用四维创新的 NIS 过滤异常值，按 `NIS + log(det(S))` 排序，避免高方差候选仅因 NIS 小而胜出。每个检测框先在 IPPE 双解中择一，再对每个板号只保留一项。建轨仍使用单帧首选解。所有关联基于同一先验，按板号重新线性化并逐板更新，超出半径和高度差范围的更新会被拒绝。
 - **跟踪状态**从 `Detecting` 开始，连续命中 `track_confirm_frames` 帧后进入 `Tracking`。确认前漏检立即丢弃。确认后短时漏检进入 `TempLost`，只返回预测，`unseen_s` 记录距上次观测的秒数。距离上次有效观测超过 `track_reconfirm_ms`（80 ms），或从 `TempLost` 恢复时最大 NIS 超过 `track_reconfirm_nis`（9.49），匹配成功后保留滤波状态和板号，重新从 `Detecting` 计数。超过 `track_max_lost_ms` 时先清除旧轨迹，当帧有观测即可重新建轨。重复或倒序时间戳会中断跟踪。`Lost` 返回空。
@@ -238,7 +250,7 @@ vision-engineering-lessons.md  工程经验笔记
 | `detector/` `solver/` | `armors` / `solved` `max_px` `dual` `cost_gap_px2` `depth_sigma_m` `yaw_sigma_deg`（首块解算成功的板，双解代价差取绝对值） |
 | `assoc/` | `invalid` `unit` `angle` `distance` `rejected_nis` `duplicate` `update_failed` `accepted` `alt`（按框统计，alt 为成功更新中使用备选解的数量）`max_nis`（成功更新的最大先验 NIS） |
 | `target/` | `x` `y` `z` `dist` `yaw_deg` `pitch_deg`（本帧观测） |
-| `quality/` | `r0_sigma_m` `r1_sigma_m` `dy_sigma_m` `omega_sigma_rad_s` `geometry` `rotation` `observed` |
+| `quality/` | `noise_scale` `ca_weight` `r0_sigma_m` `r1_sigma_m` `dy_sigma_m` `omega_sigma_rad_s` `geometry` `rotation` `observed` |
 | `predict/` | `dist`（0 号板距离）`theta_deg` `omega_deg` `r0` `r1` `dy`（m）`state`（0 丢失、1 待确认、2 跟踪、3 纯预测）`unseen_ms` |
 | `tx/` | `mode` `shoot` `is_empty` `yaw_deg` `pitch_deg` `dist` `yaw_vel_deg` `pitch_vel_deg` `yaw_acc_deg` `pitch_acc_deg` |
 | `gimbal/` | `sample_gap_ms`（最近串口记录距曝光中点的时间，-1 表示无记录）`yaw_deg` `pitch_deg` `yaw_vel_deg` `pitch_vel_deg` `bullet_speed` |

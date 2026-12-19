@@ -56,6 +56,17 @@ class Tracker
     using State = Eigen::Matrix<double, N, 1>;
     using Covariance = Eigen::Matrix<double, N, N>;
 
+    // CV 只传播原 11 维。CA 另存 [ax, ay, az, α] 及其与原状态的交叉协方差。
+    using Cross = Eigen::Matrix<double, N, 4>;
+    struct Estimate
+    {
+        State x = State::Zero();
+        Covariance P = Covariance::Identity();
+        Eigen::Vector4d acceleration = Eigen::Vector4d::Zero();
+        Cross cross = Cross::Zero();
+        Eigen::Matrix4d variance = Eigen::Matrix4d::Zero();
+    };
+
     struct Observation
     {
         Eigen::Vector4d residual;
@@ -63,7 +74,12 @@ class Tracker
         Eigen::Matrix4d R;
         Eigen::Matrix4d S;
     };
-    Observation observe(const ArmorPose &armor, int i) const;
+    Observation observe(const Estimate &estimate, const ArmorPose &armor, int i) const;
+    bool correct(Estimate &estimate, const ArmorPose &armor, int i, double &log_likelihood) const;
+    void start_motion();
+    void predict_cv(Estimate &estimate, double dt) const;
+    void predict_ca(Estimate &estimate, double dt) const;
+    static Estimate mix(const Estimate &cv, const Estimate &ca, double weight);
     bool initialize(const std::vector<Armor> &armors);
     void predict(double dt);
     bool associate(const std::vector<Armor> &armors);
@@ -71,15 +87,19 @@ class Tracker
     Eigen::Matrix4d noise(const ArmorPose &armor) const;
     Target current() const;
 
-    State x_ = State::Zero();
-    Covariance P_ = Covariance::Identity();
+    Estimate estimate_, cv_, ca_;
+    double ca_weight_ = 0.0;
     Time last_{};
     Time last_seen_{};
     TrackState state_ = TrackState::Lost;
     int hits_ = 0;
     int unit_ = 0;
 
-    enum class Model { CV, Adaptive };
+    enum class Model { CV, Adaptive, CA, IMM };
+    double jerk_noise_;
+    double angular_jerk_noise_;
+    double cv_to_ca_;
+    double ca_to_cv_;
     Model model_ = Model::CV;
     double noise_scale_ = 1.0;
     double adaptive_tau_;

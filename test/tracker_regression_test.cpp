@@ -63,6 +63,8 @@ void check_geometry(const std::string &path)
     }
 
     result->omega = -4;
+    result->acceleration = {0.5, -0.3, 0.1};
+    result->alpha = 3.5;
     result->velocity = {0.3, -0.1, 0.7};
     for (int i = 0; i < 4; ++i)
     {

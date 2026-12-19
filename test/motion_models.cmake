@@ -1,6 +1,6 @@
 # 每次运行读取最新生产参数，只有运动模型被替换。副本写入当前构建目录。
 file(READ "${CONFIG}" source)
-foreach(model IN ITEMS cv adaptive)
+foreach(model IN ITEMS cv adaptive ca imm)
   string(REGEX REPLACE "track_motion_model: [^\n]*" "track_motion_model: ${model}" yaml "${source}")
   set(path "${CMAKE_CURRENT_BINARY_DIR}/motion_${model}.yaml")
   file(WRITE "${path}" "${yaml}")
