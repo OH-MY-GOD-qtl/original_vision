@@ -208,6 +208,61 @@ void check_covariance(vision::Solver &solver)
 }
 
 // 用 Solver 实际输出的四维协方差跑一次双板跟踪，覆盖相机姿态变化和不等帧间隔。
+// 与单帧噪声测试使用相同的随机序列，另跑一条禁用备选解的轨迹作对照。
+void check_noisy_track(vision::Solver &solver, const std::string &path, double sigma)
+{
+    solver.set_attitude(0, 0);
+    for (double z : {3., 5., 6.})
+    {
+        vision::Tracker tracker(path), single(path);
+        const double yaw = pi + 30 * deg2rad;
+        const auto pixels = solver.project({0, 0, z}, yaw);
+        std::mt19937 rng(123);
+        std::normal_distribution<float> noise(0, sigma);
+        std::vector<double> raw, filtered;
+        int lost = 0, baseline = 0, alternate = 0, raw_errors = 0;
+        for (int k = 0; k < 1000; ++k)
+        {
+            Armor a;
+            a.corners = pixels;
+            for (auto &p : a.corners)
+            {
+                p.x += noise(rng);
+                p.y += noise(rng);
+            }
+            solver.solve(a);
+            const auto error = [yaw](double value)
+            { return std::abs(std::remainder(value - yaw, 2 * pi)) / deg2rad; };
+            if (a.solved)
+            {
+                raw.push_back(error(a.yaw));
+                raw_errors += raw.back() > 35;
+            }
+            const auto t = std::chrono::steady_clock::time_point{} + std::chrono::milliseconds(6 * k);
+            const auto target = tracker.track({a}, t);
+            alternate += tracker.stats().alternatives;
+            a.has_alternative = false;
+            const auto reference = single.track({a}, t);
+            if (target)
+                filtered.push_back(error(target->theta));
+            lost += !target || target->state == vision::TrackState::TempLost;
+            baseline += !reference || reference->state == vision::TrackState::TempLost;
+        }
+        check(raw.size() >= 980 && filtered.size() >= 980, "带噪板解算或跟踪中断");
+        const auto p99 = [](std::vector<double> &values)
+        {
+            std::sort(values.begin(), values.end());
+            return values[values.size() * 99 / 100];
+        };
+        const double yaw99 = p99(filtered);
+        std::printf("%.0fm raw yaw>35° %d, P99 raw %.2f° tracked %.2f°, alt %d, lost %d -> %d/1000\n",
+                    z, raw_errors, p99(raw), yaw99, alternate, baseline, lost);
+        check(yaw99 < 8 && lost <= baseline && lost < 50, "双解关联引入跳变或增加丢失");
+        if (z == 3)
+            check(lost < 10 && alternate > 0, "时序消歧未恢复近距离观测");
+    }
+}
+
 void check_solved_track(vision::Solver &solver, const std::string &path)
 {
     vision::Tracker tracker(path);
@@ -274,6 +329,7 @@ int main(int argc, char *argv[])
     check_invalid(solver, config["solver_max_error_px"].as<double>());
     check_covariance(solver);
     check_solved_track(solver, path);
+    check_noisy_track(solver, path, config["solver_corner_sigma_px"].as<double>());
     check_lightbars(argc == 3 ? argv[2] : "configs/geometry_test.yaml");
     check(tracker_response(path, 0) > tracker_response(path, 1), "未按观测协方差调整增益");
     return 0;

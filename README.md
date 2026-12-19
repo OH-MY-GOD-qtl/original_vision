@@ -168,7 +168,7 @@ vision-engineering-lessons.md  工程经验笔记
 - **配置与算法**：`configs/auto_aim.yaml` 是生产可调参数唯一数据源（曝光、检测、内参、手眼、跟踪、瞄准、串口），缺项或类型错误直接抛异常；离线灯条回归用独立夹具 `configs/geometry_test.yaml`，不跟随生产调参；固定几何（4 块板、90° 间距）写在 `Target::armor_count`；`DetectorParams` 定义一次，生产链路与 `detector_tuning` 共用；检测四步公开只为调参；`center_of`、角度换算、`plate_spacing` 等重复实现收口到共享头
 - **跟踪模型**采用 11 维 EKF `[cx cy cz vx vy vz θ ω r0 r1 dy]`。圆心匀速，转角匀角速度，三轴加速度及角加速度分别作为连续白噪声。半径和高度差在预测时保持不变。观测仍是世界系 `[x,y,z,yaw]`。
 - **板号和几何**在每次建轨时重新确定。取最近的有效板为 0 号，沿 yaw 正向每 90° 编一块。0/2 号半径为 `r0`，1/3 号为 `r1`。世界系 y 向下，`cy` 是两组板的中间高度，`dy = y奇 − y偶`。偶数组在 `cy − dy/2`，奇数组在 `cy + dy/2`。只见一块静止板时无法唯一确定圆心与半径，未观测到的几何量依赖初值。
-- **关联**对同兵种的有效观测分别检查四块预测板的三维距离与 yaw 残差。每个编号只保留归一化残差平方和最小的观测，按编号逐板更新。换板只改变观测对应的编号，θ 始终指向 0 号板。半径超出 `armor_radius ± armor_radius_tolerance` 或绝对高度差超过 `track_max_dy_mm` 的更新会被拒绝。
+- **关联**先检查同兵种、角度和位置。横向门限为 180 mm，沿视线方向按解算方差放宽，最大 450 mm。用四维创新的 NIS 过滤异常值，按 `NIS + log(det(S))` 排序，避免高方差候选仅因 NIS 小而胜出。每个检测框先在 IPPE 双解中择一，再对每个板号只保留一项。建轨仍使用单帧首选解。所有关联基于同一先验，按板号重新线性化并逐板更新，超出半径和高度差范围的更新会被拒绝。
 - **跟踪状态**从 `Detecting` 开始，连续命中 `track_confirm_frames` 帧后进入 `Tracking`。确认前漏检立即丢弃。确认后短时漏检进入 `TempLost`，只返回预测，`unseen_s` 记录距上次观测的秒数。超过 `track_max_lost_ms` 时先清除旧轨迹，当帧有观测即可重新建轨。重复或倒序时间戳会中断跟踪。`Lost` 返回空。
 - **瞄准**：两段式预瞄给初值，重力 $\frac{1}{2}gt^2$ 抬高瞄准点后按抬高后的弹道距离迭代 `flight` 至自洽（等价于倾斜弹道用仰角算水平速度），预瞄时刻取 `flight + latency_ms`（曝光中点到云台到位含处理、串口、云台响应）；先用当前正面的板估算飞行时间，再按预计弹着时刻选板；`air_drag_k` 非 0 时用 $t=(e^{kd}-1)/(kv_0)$；`yaw_vel` / `pitch_vel` 与 `yaw_acc` / `pitch_acc` 对预瞄模型 5ms 中心差分（不用帧间差分，换板会出假尖峰）
 - **开火门**只在 `Tracking` 且角误差小于 90° 时允许计时。距离在配置范围内、弹着面偏差小于 `fire_miss_mm` 并连续满足 `fire_delay_ms` 才置 `shoot`。未确认、纯预测、丢失或对准条件中断都会立即停火并清零。相邻曝光中点间隔超过 `fire_max_frame_gap_ms`（默认 10 ms）时，即使仍在跟踪同一目标，也从恢复后第一帧有效对准重新计时。无目标时按 `lost_hold_ms` 和 `return_deg_per_s` 停留、归零。
@@ -234,7 +234,7 @@ vision-engineering-lessons.md  工程经验笔记
 |---|---|
 | `loop/` | `fps` |
 | `detector/` `solver/` | `armors` / `solved` `max_px` `dual` `cost_gap_px2` `depth_sigma_m` `yaw_sigma_deg`（首块解算成功的板，双解代价差取绝对值） |
-| `assoc/` | `invalid` `unit` `angle` `distance` `duplicate` `update_failed` `accepted`（逐帧统计，按检测框计数） |
+| `assoc/` | `invalid` `unit` `angle` `distance` `rejected_nis` `duplicate` `update_failed` `accepted` `alt`（按框统计，alt 为成功更新中使用备选解的数量）`max_nis`（成功更新的最大先验 NIS） |
 | `target/` | `x` `y` `z` `dist` `yaw_deg` `pitch_deg`（本帧观测） |
 | `predict/` | `dist`（0 号板距离）`theta_deg` `omega_deg` `r0` `r1` `dy`（m）`state`（0 丢失、1 待确认、2 跟踪、3 纯预测）`unseen_ms` |
 | `tx/` | `mode` `shoot` `is_empty` `yaw_deg` `pitch_deg` `dist` `yaw_vel_deg` `pitch_vel_deg` `yaw_acc_deg` `pitch_acc_deg` |

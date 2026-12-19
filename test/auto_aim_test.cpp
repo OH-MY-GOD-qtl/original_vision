@@ -117,7 +117,8 @@ int main(int, char *argv[])
             "\"solver/depth_sigma_m\":%.5f,\"solver/yaw_sigma_deg\":%.3f,"
             "\"gimbal/sample_gap_ms\":%.3f,"
             "\"assoc/invalid\":%d,\"assoc/unit\":%d,\"assoc/angle\":%d,\"assoc/distance\":%d,"
-            "\"assoc/duplicate\":%d,\"assoc/update_failed\":%d,\"assoc/accepted\":%d,"
+            "\"assoc/rejected_nis\":%d,\"assoc/max_nis\":%.4f,"
+            "\"assoc/duplicate\":%d,\"assoc/update_failed\":%d,\"assoc/accepted\":%d,\"assoc/alt\":%d,"
             "\"target/dist\":%.4f,"
             "\"target/x\":%.4f,\"target/y\":%.4f,\"target/z\":%.4f,"
             "\"target/yaw_deg\":%.3f,\"target/pitch_deg\":%.3f,"
@@ -139,8 +140,10 @@ int main(int, char *argv[])
             dual ? std::abs(measured->cost - measured->alternative.cost) : 0.0, depth_sigma,
             measured ? std::sqrt(measured->covariance(3, 3)) * rad2deg : 0.0,
             attitude.sample_gap_s < 0 ? -1.0 : attitude.sample_gap_s * 1000,
-            stats.invalid, stats.wrong_unit, stats.angle, stats.distance, stats.duplicate,
-            stats.rejected_update, stats.accepted, measured ? measured->xyz.norm() : 0.0,
+            stats.invalid, stats.wrong_unit, stats.angle, stats.distance,
+            stats.rejected_nis, stats.max_nis, stats.duplicate,
+            stats.rejected_update, stats.accepted, stats.alternatives,
+            measured ? measured->xyz.norm() : 0.0,
             measured ? measured->xyz.x() : 0.0, measured ? measured->xyz.y() : 0.0,
             measured ? measured->xyz.z() : 0.0, target_yaw, target_pitch,
             tracked ? tracked->armor(0.0).norm() : 0.0,

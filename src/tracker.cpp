@@ -1,5 +1,6 @@
 #include "tracker.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <stdexcept>
@@ -29,6 +30,10 @@ Tracker::Tracker(const std::string &config_path)
     geometry_sigma_ = positive("track_geometry_sigma_mm") / 1000.0;
     max_dy_ = positive("track_max_dy_mm") / 1000.0;
     max_distance_ = positive("track_max_distance_mm") / 1000.0;
+    max_depth_ = positive("track_max_depth_mm") / 1000.0;
+    max_nis_ = positive("track_max_nis");
+    if (max_depth_ < max_distance_)
+        throw std::invalid_argument("深度门限上限不能小于基础距离门限");
     max_angle_ = positive("track_max_angle_deg") * deg2rad;
     max_lost_s_ = positive("track_max_lost_ms") / 1000.0;
     confirm_frames_ = yaml["track_confirm_frames"].as<int>();
@@ -94,7 +99,7 @@ std::optional<Target> Tracker::track(const std::vector<Armor> &armors, Time t)
     return current();
 }
 
-Eigen::Matrix4d Tracker::noise(const Armor &armor) const
+Eigen::Matrix4d Tracker::noise(const ArmorPose &armor) const
 {
     Eigen::Matrix4d R = armor.covariance;
     R.diagonal().head<3>().array() += measure_noise_;
@@ -102,9 +107,9 @@ Eigen::Matrix4d Tracker::noise(const Armor &armor) const
     return R;
 }
 
-static bool usable(const Armor &a)
+static bool usable(const ArmorPose &a)
 {
-    if (!a.solved || !a.alive || !a.xyz.allFinite() || !std::isfinite(a.yaw) ||
+    if (!a.xyz.allFinite() || !std::isfinite(a.yaw) ||
         !a.covariance.allFinite() || !a.covariance.isApprox(a.covariance.transpose()))
         return false;
     const auto factor = a.covariance.ldlt();
@@ -115,7 +120,7 @@ bool Tracker::initialize(const std::vector<Armor> &armors)
 {
     const Armor *first = nullptr;
     for (const auto &a : armors)
-        if (!usable(a))
+        if (!a.solved || !a.alive || !usable(a))
             ++stats_.invalid;
         else if (!first || a.xyz.squaredNorm() < first->xyz.squaredNorm())
             first = &a;
@@ -173,11 +178,18 @@ void Tracker::predict(double dt)
 bool Tracker::associate(const std::vector<Armor> &armors)
 {
     const Target predicted = current();
-    std::array<const Armor *, Target::armor_count> matches{};
-    std::array<double, Target::armor_count> scores{};
+    struct Match
+    {
+        const ArmorPose *pose = nullptr;
+        int index = 0;
+        bool alternative = false;
+        double score = 0.0;
+        double nis = 0.0;
+    };
+    std::array<Match, Target::armor_count> matches{};
     for (const auto &a : armors)
     {
-        if (!usable(a))
+        if (!a.solved || !a.alive || !usable(a))
         {
             ++stats_.invalid;
             continue;
@@ -187,48 +199,82 @@ bool Tracker::associate(const std::vector<Armor> &armors)
             ++stats_.wrong_unit;
             continue;
         }
-        bool aligned = false;
-        for (int i = 0; i < Target::armor_count; ++i)
+        Match best;
+        bool aligned = false, nearby = false;
+        const auto consider = [&](const ArmorPose &pose, bool alternative)
         {
-            // 角度门限小于 45°，一个观测至多匹配一个编号。
-            const double angle = std::remainder(a.yaw - predicted.armor_yaw(0, i), 2 * pi);
-            if (std::abs(angle) > max_angle_)
-                continue;
-            aligned = true;
-            const double distance_sq = (a.xyz - predicted.armor(0, i)).squaredNorm();
-            if (distance_sq > max_distance_ * max_distance_)
+            for (int i = 0; i < Target::armor_count; ++i)
             {
+                // 板间角的一半大于角度门限，每个候选最多匹配一个编号。
+                const double angle = std::remainder(pose.yaw - predicted.armor_yaw(0, i), 2 * pi);
+                if (std::abs(angle) > max_angle_)
+                    continue;
+                aligned = true;
+                // 只沿视线放宽单目深度误差。横向上限独立，避免邻车借大深度方差入门。
+                const Eigen::Vector3d ray = pose.xyz.normalized();
+                const Eigen::Vector3d delta = pose.xyz - predicted.armor(0, i);
+                const double depth = delta.dot(ray);
+                const double variance = ray.dot(pose.covariance.topLeftCorner<3, 3>() * ray);
+                const double base = max_distance_ * max_distance_;
+                const double limit = std::min(max_depth_ * max_depth_, base + max_nis_ * variance);
+                if ((delta - depth * ray).squaredNorm() / base + depth * depth / limit > 1)
+                    return;
+                nearby = true;
+                const auto obs = observe(pose, i);
+                const auto factor = obs.S.ldlt();
+                if (factor.info() != Eigen::Success || (factor.vectorD().array() <= 0).any())
+                    return;
+                const double nis = obs.residual.dot(factor.solve(obs.residual));
+                // 高方差会压低 NIS，竞争同一编号时还要计入高斯似然的体积项。
+                const double score = nis + factor.vectorD().array().log().sum();
+                if (!std::isfinite(score) || nis > max_nis_)
+                    return;
+                if (!best.pose || score < best.score)
+                    best = {&pose, i, alternative, score, nis};
+                return;
+            }
+        };
+        consider(a, false);
+        if (a.has_alternative && usable(a.alternative))
+            consider(a.alternative, true);
+        if (!best.pose)
+        {
+            if (nearby)
+                ++stats_.rejected_nis;
+            else if (aligned)
                 ++stats_.distance;
-                continue;
-            }
-            if (matches[i])
-                ++stats_.duplicate;
-            const double score = distance_sq / (max_distance_ * max_distance_) +
-                                 angle * angle / (max_angle_ * max_angle_);
-            if (!matches[i] || score < scores[i])
-            {
-                matches[i] = &a;
-                scores[i] = score;
-            }
+            else
+                ++stats_.angle;
+            continue;
         }
-        if (!aligned)
-            ++stats_.angle;
+
+        // 先在同一检测内消歧，再处理同一编号的重复框。一次检测最多更新一次。
+        auto &slot = matches[best.index];
+        if (slot.pose)
+            ++stats_.duplicate;
+        if (!slot.pose || best.score < slot.score)
+            slot = best;
     }
 
     // 同一先验做关联，按固定编号逐板重新线性化。重复框不重复更新。
     for (int i = 0; i < Target::armor_count; ++i)
     {
-        if (!matches[i])
+        const auto &match = matches[i];
+        if (!match.pose)
             continue;
-        if (update(*matches[i], i))
+        if (update(*match.pose, i))
+        {
             ++stats_.accepted;
+            stats_.alternatives += match.alternative;
+            stats_.max_nis = std::max(stats_.max_nis, match.nis);
+        }
         else
             ++stats_.rejected_update;
     }
     return stats_.accepted > 0;
 }
 
-bool Tracker::update(const Armor &armor, int i)
+Tracker::Observation Tracker::observe(const ArmorPose &armor, int i) const
 {
     const Target predicted = current();
     const double angle = predicted.armor_yaw(0, i);
@@ -249,6 +295,12 @@ bool Tracker::update(const Armor &armor, int i)
 
     const Eigen::Matrix4d R = noise(armor);
     const Eigen::Matrix4d S = H * P_ * H.transpose() + R;
+    return {residual, H, R, S};
+}
+
+bool Tracker::update(const ArmorPose &armor, int i)
+{
+    const auto [residual, H, R, S] = observe(armor, i);
     const auto factor = S.ldlt();
     if (factor.info() != Eigen::Success || !factor.isPositive())
         return false;

@@ -103,6 +103,57 @@ void check_switch(const std::string &path)
     }
 }
 
+void check_alternatives(const std::string &path, int frames)
+{
+    Tracker tracker(path);
+    Time t{};
+    for (int i = 0; i < frames; ++i)
+        tracker.track({plate()}, t += 6ms);
+    Armor a = plate();
+    a.has_alternative = true;
+    a.alternative = a;
+    a.yaw += 45 * deg2rad;
+    const auto recovered = tracker.track({a}, t += 6ms);
+    check(recovered && recovered->state == TrackState::Tracking &&
+              tracker.stats().alternatives == 1, "未利用备选解消歧");
+    a = plate();
+    a.has_alternative = true;
+    a.alternative = plate(pi / 2);
+    tracker.track({a, a}, t += 6ms);
+    check(tracker.stats().accepted == 1 && tracker.stats().duplicate == 1 &&
+              tracker.stats().alternatives == 0, "同一检测的双解更新了两块板");
+    a.yaw += 45 * deg2rad;
+    a.alternative.covariance(1, 1) = -1;
+    const auto missed = tracker.track({a}, t += 6ms);
+    check(missed && missed->state == TrackState::TempLost, "无效备选解参与更新");
+}
+
+void check_gates(const std::string &path)
+{
+    Tracker tracker(path);
+    Time t{};
+    for (int k = 0; k < 100; ++k)
+        tracker.track({plate()}, t += 6ms);
+    Armor outlier = plate();
+    outlier.yaw += 32 * deg2rad;
+    tracker.track({outlier}, t += 6ms);
+    check(tracker.stats().rejected_nis == 1, "角度门内的异常创新未被拒绝");
+
+    Armor uncertain = plate(), precise = plate();
+    uncertain.covariance.setIdentity();
+    precise.xyz.x() += 0.01;
+    const auto selected = tracker.track({uncertain, precise}, t += 6ms);
+    check(selected && selected->armor(0).x() > 0 && tracker.stats().duplicate == 1,
+          "高方差重复框抢占精确观测");
+    uncertain.xyz.x() += 0.25;
+    tracker.track({uncertain}, t += 6ms);
+    check(tracker.stats().distance == 1, "深度放宽导致横向误关联");
+    uncertain.xyz = plate().xyz;
+    uncertain.xyz.z() += 0.6;
+    tracker.track({uncertain}, t += 6ms);
+    check(tracker.stats().distance == 1, "大方差绕过绝对距离上限");
+}
+
 void check_lifecycle(const std::string &path, int frames, Time::duration timeout)
 {
     Tracker tracker(path);
@@ -224,6 +275,8 @@ int main(int argc, char **argv)
     const int frames = config["track_confirm_frames"].as<int>();
     check_geometry(argv[1]);
     check_switch(argv[1]);
+    check_alternatives(argv[1], frames);
+    check_gates(argv[1]);
     const std::chrono::duration<double, std::milli> timeout(
         config["track_max_lost_ms"].as<double>());
     check_lifecycle(argv[1], frames, std::chrono::round<Time::duration>(timeout));

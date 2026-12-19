@@ -20,9 +20,12 @@ struct TrackStats
     int wrong_unit = 0;
     int angle = 0;
     int distance = 0;
+    int rejected_nis = 0;
+    double max_nis = 0.0; // 成功更新中最大的先验 NIS
     int duplicate = 0;
     int rejected_update = 0;
     int accepted = 0;
+    int alternatives = 0; // 成功更新中采用备选解的数量
 };
 
 class Tracker
@@ -52,11 +55,19 @@ class Tracker
     using State = Eigen::Matrix<double, N, 1>;
     using Covariance = Eigen::Matrix<double, N, N>;
 
+    struct Observation
+    {
+        Eigen::Vector4d residual;
+        Eigen::Matrix<double, 4, N> H;
+        Eigen::Matrix4d R;
+        Eigen::Matrix4d S;
+    };
+    Observation observe(const ArmorPose &armor, int i) const;
     bool initialize(const std::vector<Armor> &armors);
     void predict(double dt);
     bool associate(const std::vector<Armor> &armors);
-    bool update(const Armor &armor, int i);
-    Eigen::Matrix4d noise(const Armor &armor) const;
+    bool update(const ArmorPose &armor, int i);
+    Eigen::Matrix4d noise(const ArmorPose &armor) const;
     Target current() const;
 
     State x_ = State::Zero();
@@ -76,6 +87,8 @@ class Tracker
     double geometry_sigma_;
     double max_dy_;
     double max_distance_;
+    double max_depth_;
+    double max_nis_;
     double max_angle_;
     double max_lost_s_;
     int confirm_frames_;

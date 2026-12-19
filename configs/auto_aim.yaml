@@ -58,7 +58,9 @@ armor_radius: 200.0               # 两组半径的共同初值，mm
 armor_radius_tolerance: 150.0     # 半径相对初值的最大偏差，mm
 track_geometry_sigma_mm: 80.0     # 两组半径与高度差的初始标准差，mm
 track_max_dy_mm: 150.0            # 两组板的高度差绝对值上限，mm
-track_max_distance_mm: 180.0      # 实测与对应预测板的三维距离上限，mm
+track_max_distance_mm: 180.0      # 横向及低噪声下的基础距离门限，mm
+track_max_depth_mm: 450.0         # 按解算深度方差放宽后的视线方向门限上限，mm
+track_max_nis: 13.28              # 四维创新平方马氏距离上限
 track_max_angle_deg: 35.0         # 法线偏航残差上限，必须小于板间夹角的一半
 track_confirm_frames: 3           # 建轨连续命中的帧数，同帧多板只计一次
 track_process_noise: 20.0         # 三轴白噪声加速度谱密度，m²/s³
