@@ -1,4 +1,4 @@
-// 标定：接上云台，棋盘格固定不动，转云台采姿势，解手眼与两轴公垂线偏置
+// 标定：固定棋盘格、底盘和大 yaw，只转小 yaw 和 pitch，解手眼与两轴公垂线偏置
 // 用法：./build/calibration/handeye_calib configs/auto_aim.yaml configs/calibration.yaml
 // 只读串口，不发指令；云台用遥控或电控调试口摆姿势
 #include <algorithm>

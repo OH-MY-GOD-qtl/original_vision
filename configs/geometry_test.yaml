@@ -21,3 +21,9 @@ low_contrast_case:
   refine_min_contrast: 255
 disabled_case:
   refine_radius_px: 0
+
+# 双 yaw 离线回放。限位为估计值，匀速转动和两种接管动作仅用于对照。
+yaw_frame:
+  small_limit_deg: 30.0
+  big_rate_rad_s: 0.25
+  board_distance_m: 3.0

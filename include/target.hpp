@@ -23,7 +23,7 @@ struct TrackQuality
 {
     std::array<double, 2> radius_sigma{}; // m
     double dy_sigma = 0.0;                // m
-    double omega_sigma = 0.0;             // rad/s
+    double omega_sigma = 0.0;             // 滤波器估计的 omega 标准差，rad/s
     double ca_weight = 0.0;             // 匀加速模型后验概率
     double noise_scale = 1.0;           // 下一帧预测的过程噪声倍率
     double nis = 0.0;                     // 本帧成功更新中的最大先验 NIS
@@ -32,17 +32,20 @@ struct TrackQuality
     bool observed = false;
 };
 
-// 世界系 y 向下。0 号是建轨时的参考板，后续换板不改变编号。
+// 局部世界系随大 yaw 转动，y 向下。0 号是建轨时的参考板，后续换板不改变编号。
 struct Target
 {
     static constexpr int armor_count = 4;
 
     Eigen::Vector3d center = Eigen::Vector3d::Zero(); // 两组板高度的中点
-    Eigen::Vector3d velocity = Eigen::Vector3d::Zero();
+    Eigen::Vector3d velocity = Eigen::Vector3d::Zero(); // 圆心在局部世界系中的坐标变化率，m/s
     Eigen::Vector3d acceleration = Eigen::Vector3d::Zero(); // m/s²
-    double alpha = 0.0; // rad/s²
-    double theta = 0.0; // 0 号板方位角，rad
-    double omega = 0.0; // rad/s
+    double alpha = 0.0; // 模型中的 dω/dt，rad/s²
+
+    // 相位按局部世界系的 +y 轴右手定则计，从 +z 转向 +x 为正，可超出 [-π, π]。
+    double theta = 0.0; // 从目标圆心指向 0 号板的水平径向角，rad
+    double omega = 0.0; // 目标相对局部世界系绕自身竖轴的角速度估计 dθ/dt，rad/s
+
     std::array<double, 2> radii{}; // 0/2 号、1/3 号板的水平半径，m
     double dy = 0.0; // 奇数组 y 减偶数组 y，m
 

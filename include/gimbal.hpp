@@ -26,7 +26,7 @@ class Gimbal
     // 0 不控制，1 控制不开火，2 控制并开火；判定只走这一处
     static uint8_t mode_of(const Command &command);
 
-    // 某一时刻的云台朝向
+    // yaw 是小 yaw 相对自身零位的角度。零位随大 yaw 一起转动。
     struct Attitude
     {
         std::chrono::steady_clock::time_point t;
@@ -48,10 +48,10 @@ class Gimbal
     std::string rx_;               // 尚未凑满一帧的残留字节
     std::deque<Attitude> history_; // 每收到一帧记一条，尾部最新，供按时刻插值
 
-    double yaw_ = 0.0;        // 相机光轴的世界偏航角，rad
-    double pitch_ = 0.0;      // 相机光轴的世界俯仰角，rad，正为向上
-    double yaw_vel_ = 0.0;    // 世界偏航角速度，rad/s
-    double pitch_vel_ = 0.0;  // 世界俯仰角速度，rad/s，正为向上
+    double yaw_ = 0.0;        // 小 yaw 角，rad，正为向右
+    double pitch_ = 0.0;      // 云台俯仰角，rad，正为向上
+    double yaw_vel_ = 0.0;    // 小 yaw 轴角速度，rad/s
+    double pitch_vel_ = 0.0;  // 俯仰角速度，rad/s，正为向上
     double bullet_speed_;     // 弹速，m/s
 };
 

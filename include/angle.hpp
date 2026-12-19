@@ -8,7 +8,8 @@
 namespace vision
 {
 
-// 项目统一的角度约定：yaw = atan2(x, z) 正为向右，pitch = -asin(y / |p|) 正为向上
+// 视觉统一右手系，x 右、y 下、z 前。电控符号转换仅在 gimbal.cpp 的串口边界进行。
+// yaw = atan2(x, z) 正为向右，pitch = -asin(y / |p|) 正为向上。
 
 constexpr double pi = 3.14159265358979323846; // 全工程唯一的 π，别处不再出现 CV_PI 或字面量
 constexpr double deg2rad = pi / 180.0;        // 度 → 弧度

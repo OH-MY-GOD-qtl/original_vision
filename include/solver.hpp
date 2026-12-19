@@ -11,7 +11,8 @@
 namespace vision
 {
 
-// 解算：像素角点 + 云台姿态 → 世界系坐标 + 板面朝向
+// 解算：像素角点 + 云台姿态 → 局部世界系坐标 + 板面朝向
+// world 以小 yaw 零位为基准，随大 yaw 转动。姿态补偿使用小 yaw 和 pitch。
 // 云台系：x 右、y 下、z 前（右手系，与相机系同构，对准时手眼为单位阵）
 // 角度：yaw = atan2(x, z) 正为向右；pitch = -asin(y / |p|) 正为向上
 // 方向向量 = (sin yaw·cos pitch, -sin pitch, cos yaw·cos pitch)
@@ -20,7 +21,7 @@ class Solver
   public:
     explicit Solver(const std::string &config_path);
 
-    void set_attitude(double yaw, double pitch); // 曝光时刻云台的世界 yaw / pitch，rad
+    void set_attitude(double yaw, double pitch); // 曝光时刻的小 yaw 和 pitch，rad
 
     void solve(Armor &armor) const; // 成功填六自由度位姿与四维观测协方差，失败清除 solved
 

@@ -20,7 +20,7 @@
 | `Camera2` | D435 彩色取流，640×480 BGR8@60，输出 BGR 图 + 曝光中点时刻，掉线自动重连 |
 | `Detector` | 图像 → 装甲板像素角点；`model` 转发 `Yolo`，`classic` 走传统色差法 |
 | `Yolo` | TensorRT 四关键点网络，一次推理同时给出角点、兵种与颜色 |
-| `Solver` | 四个像素角点和曝光时刻的云台姿态 → 板心世界坐标、板面 yaw / pitch / roll 和四维测量协方差 |
+| `Solver` | 四个像素角点和曝光时刻的云台姿态 → 板心局部世界坐标、板面 yaw / pitch / roll 和四维测量协方差 |
 | `Tracker` | 多帧装甲板 → 唯一目标（默认 11 维 EKF，估计圆心、速度、转角、角速度、双半径与高度差） |
 | `Aimer` | 圆周预瞄 + 重力/阻力/端到端延迟补偿；开火门：偏差折算到弹着面，连续达标才置 `shoot` |
 | `Gimbal` | 指令 ↔ 下位机串口（115200 8N1，CRC16） |
@@ -33,7 +33,8 @@ Camera ──Frame{img, timestamp}──► Detector ──Armor──► Solver
 
 - `Frame.timestamp` 是**曝光中点**，从相机一路传到跟踪，处理过程中保留原帧时刻
 - `Detector` 按 `detector` 配置把帧转发给 `Yolo` 或走色差法，出口都是 `std::vector<Armor>`
-- `Gimbal::attitude_at` 按曝光中点插值云台姿态，主循环调用 `Solver::set_attitude` 传入弧度值
+- 项目中的**世界系**以小 yaw 零位为基准，随大 yaw 转动。正常跟踪时大 yaw 固定，小 yaw 到达限位后才由大 yaw 接管。
+- `Gimbal::attitude_at` 按曝光中点插值小 yaw 和 pitch，主循环通过 `Solver::set_attitude` 传入弧度值。
 - 只有 `apps/auto_aim` 与 `test/auto_aim_test` 下发指令；其余测试与标定工具只读
 
 ## 3 详细信息
@@ -107,11 +108,12 @@ trtexec --onnx=assets/yolo/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx \
 离线几何回归无需接相机或串口。合成灯条的颜色、传统检测参数和回退条件从 `configs/geometry_test.yaml` 读取。解算和跟踪读取 `configs/auto_aim.yaml`，其中的 `detector: model` 不会触发模型加载。测试覆盖灰度精修与整板回退、板面俯仰和自转、云台姿态变化、角点噪声、退化输入、协方差和跟踪增益。
 
 ```bash
-ctest --test-dir build -V -R '^(geometry|tracker_regression|tracker_motion|tracker_models)$'
+ctest --test-dir build -V -R '^(geometry|tracker_regression|tracker_motion|tracker_models|yaw_frame)$'
 ```
 
 跟踪回归也使用生产配置。运行前需启用 `BUILD_TESTING` 并编译测试目标。
 
+- [`yaw_frame`](test/yaw_frame_test.cpp) 回放小 yaw 到达左右限位、大 yaw 接管和停止后的恢复。假设两轴同轴，3 m 单板固定在场地中。以接管为 0 ms，大 yaw 以 0.25 rad/s 转动 960 ms。分别模拟小 yaw 停在限位和等速反向回摆，两种动作均为开环假设。约 ±30° 的限位只用于 [测试配置](configs/geometry_test.yaml)，实机触发角和联动方式待确认。`yaw error` 表示当前指令与预计云台到位时刻静止板方向的角差。另用纯平移、单独自转、与参考系同向等速转动及反向转动检查 `omega`。单独运行可用 `ctest --test-dir build -V -R '^yaw_frame$'`。
 - `geometry` 还用双板投影验证从 Solver 到 Tracker 的协方差传递，图像间隔为 5～8 ms。另在 3/5/6 m 下各回放 1000 帧带噪角点，比较同一关联策略启用和禁用备选解时的丢失帧数，统计 yaw 误差 P99。
 - `tracker_regression` 检查固定编号、正负高差、双半径收敛、跨 ±π、同帧重复框、错误观测、断帧、重新确认和开火计时。全程只在内存中检查 Command。
 - `tracker_motion` 回放静止、匀速、匀加速、急停、等半径旋转、高低板旋转和边走边转七条合成轨迹。每条 1000 帧、间隔 6 ms，跳过前 250 帧后统计圆心位置、速度、150 ms 圆心外推的均方根误差以及急停后的最大水平偏差。另外独立计算四块板逐板误差的均方根、前 250 帧启动误差、首次连续 20 帧已确认且四板误差均低于 30 mm 的时刻、已接收观测的 NIS P95。另测同兵种交叉与随机时间间隔。测试阈值对应仓库默认参数，调整配置后需重新评估。
@@ -168,7 +170,7 @@ vision-engineering-lessons.md  工程经验笔记
 
 - **风格**：简单性四级（目标 → 架构 → 设计 → 实现）；单文件 ≤250 行、单函数 ≤80 行（相机模块除外）；可调参数只进 YAML
 - **时间基准**：`Frame` 绑定图像与曝光中点，`t` 从相机一路传到 `Tracker::track` 与 `Aimer::aim`，不调 `now()`；设备戳单位 10ns、标曝光开始，帧间隔恒 6.047ms（165.37fps）；构造时预热 100 帧取最小 lag 当基准，不加传输延迟标定（与曝光时长恒等抵消）；`timestamp_check` 自检
-- **坐标与角度**：云台/相机系 x 右、y 下、z 前；`yaw = atan2(x, z)` 正右，`pitch = -asin(y / ‖p‖)` 正上；`R_gimbal2world = Ry(yaw)Rx(pitch)`；`direction_of` / `angles_of` / `plate_rotation` / `plate_angles` 是角度换算入口；解算结果直接存世界系，`Armor::yaw` 是板面法线的世界系偏航角
+- **坐标与角度**：云台/相机系 x 右、y 下、z 前；`yaw = atan2(x, z)` 正右，`pitch = -asin(y / ‖p‖)` 正上；`R_gimbal2world = Ry(小 yaw)Rx(pitch)`；`direction_of` / `angles_of` / `plate_rotation` / `plate_angles` 是角度换算入口；解算结果直接存世界系，`Armor::yaw` 是板面法线的世界系偏航角
 - **检测**：`detector: model|classic` 二选一，两条都输出 `std::vector<Armor>`。`model` 走 `Yolo`：等比缩放 480×640（1440×1080 整除无 pad）、页锁定 NCHW；`21×6300` 解出四角点/9 类兵种/4 色，角点越界与凸四边形检查，`output_rows != 21` 构造期抛异常，白板直接返回（不做历史过滤）；`classic` 走色差阈值 → 闭运算 → 灯条筛选 → 贪心配对（得分 = 高度差 + 倾角差 + 上下错位，不含 `gap/h`），`min_armor_ratio 1.5` / `max_armor_ratio 3.5` 挡方框与跨车误配，中间图复用 `mutable` 成员缓冲，`opencv_threads` 走 YAML
 - **角点精修**（`src/lightbar_refine.cpp`）在传统检测完成配对后，用灰度半高点拟合灯条中轴和端点。任一侧越界、对比度不足或位移过大，整板回退到原始四点。网络检测沿用模型角点。
 - **解算**（`src/solver.cpp`）接收按左上、右上、右下、左下排列的灯条中轴端点。手眼、云台姿态和两轴偏置每帧合成一次。模型点位于板心局部坐标系的 z=0 平面，+z 指向板内。分别拟合 IPPE 的两个候选，再结合重投影残差和标称倾角选解。
@@ -178,6 +180,9 @@ vision-engineering-lessons.md  工程经验笔记
 - **模块边界**：一个模块一个静态库（target 名 = 模块名），构造函数只收 `config_path`；耦合只经共享类型头（`Frame` / `Armor` / `Target` / `Command` / `angle` / `viz`）；解算失败沿 `Armor::solved` 传递，丢失超时返回 `nullopt`；相机 SDK 头只在 `camera.cpp` / `camera2.cpp` 包含（头里前置声明）；只有 `apps/auto_aim` 与 `auto_aim_test` 调 `Gimbal::send`
 - **配置与算法**：`configs/auto_aim.yaml` 是生产可调参数唯一数据源（曝光、检测、内参、手眼、跟踪、瞄准、串口），缺项或类型错误直接抛异常；离线灯条回归用独立夹具 `configs/geometry_test.yaml`，不跟随生产调参；固定几何（4 块板、90° 间距）写在 `Target::armor_count`；`DetectorParams` 定义一次，生产链路与 `detector_tuning` 共用；检测四步公开只为调参；`center_of`、角度换算、`plate_spacing` 等重复实现收口到共享头
 - **跟踪模型**默认采用 11 维 EKF `[cx cy cz vx vy vz θ ω r0 r1 dy]`。圆心匀速，转角匀角速度，三轴加速度及角加速度分别作为连续白噪声。半径和高度差在预测时保持不变。观测仍是世界系 `[x,y,z,yaw]`。
+- **局部运动**　`Target::velocity` 是圆心在局部世界系中的坐标变化率。设 `d` 为从目标圆心指向 0 号板的向量，`theta` 是 `atan2(d.x, d.z)` 对应的连续相位。模型假设该径向与板面朝外法线的水平投影同向。当局部坐标轴方向固定，目标只做平移时，视线角可以改变，径向角保持不变。
+- **目标角速度**　`omega` 估计局部世界系中 `theta` 对时间的导数，单位 rad/s，绕 +y 轴从 +z 转向 +x 为正。在共用竖直轴方向的平面运动中，理论相对角速度等于目标在场地系中的自转角速度减去小 yaw 零位在场地系中的航向变化率。后者包括底盘转向及大 yaw 相对底盘的转动。电控回传的小 yaw 轴角速度不参与这个相减。滤波器通过多帧板心位置与板面朝向估计 `omega`，估计值会受到噪声和滤波滞后的影响。
+- **接管期间的外推**　Aimer 按 `latency + flight` 外推局部轨迹，会把飞行期间的参考系转动也计入预测。大 yaw 停止后，滤波器需要时间消除残余速度。仅靠小 yaw 角度、轴角速度和目标观测无法独立确定大 yaw 的转动量。
 - **过程噪声**默认固定。设置 `track_motion_model: adaptive` 可按本帧已接收观测的平均 NIS 除以 4，限制在 1 至 `track_adaptive_max_scale` 倍后按时间常数平滑，用于下一帧预测。无匹配时倍率回落。通过 `quality/noise_scale` 检查。
 - **可选运动模型**在 `src/tracker_motion.cpp` 实现。`ca` 增加三轴加速度和角加速度，使用白噪声加加速度的积分协方差。`imm` 让 CV 和 CA 按转移率与实际帧间隔交互，使用融合先验统一关联，再以各分支的创新似然更新概率。两支使用相同板号和观测，任一更新越界时放弃本次更新。输出加速度参与位置、朝向及速度外推。通过 `quality/ca_weight` 查看 CA 概率。
 - **板号和几何**在每次建轨时重新确定。取最近的有效板为 0 号，沿 yaw 正向每 90° 编一块。0/2 号半径为 `r0`，1/3 号为 `r1`。世界系 y 向下，`cy` 是两组板的中间高度，`dy = y奇 − y偶`。偶数组在 `cy − dy/2`，奇数组在 `cy + dy/2`。只见一块静止板时无法唯一确定圆心与半径，未观测到的几何量依赖初值。
@@ -214,7 +219,7 @@ vision-engineering-lessons.md  工程经验笔记
 
 1. 固定一块已知位置的矩形板，分别在近处和远处运行 `solver_test`。绿框表示解算成功，橙框表示拒绝，洋红线表示板面朝外法线的投影。用 `refine_radius_px: 0` 关闭精修做对照。默认搜索半径 2 px，内外灰度差下限 `refine_min_contrast` 为 25。
 2. 对照实测板心，分别看坐标均值偏差、抖动和拒绝比例。终端的 `yaw` 和 `pitch` 是板心方向。`board_yaw`、`board_pitch` 和 `board_roll` 是板面姿态，单位为度。`repr` 是四个角点中最大的像素误差。`sigma_xyz` 与 `sigma_board_yaw` 是单帧估计的标准差。每累计 100 个只检测到一块板的帧，打印成功数和有效样本的 xyz、距离、方位及板面朝向均值与标准差。无检测和多板帧不计入分母。
-3. 接入串口后用 `--gimbal`，固定目标和底盘，只转云台。比较各姿态下同一板心的世界坐标。再固定云台，绕板面法线转动板子，观察 `board_roll` 是否随之变化，板心和法线是否稳定。
+3. 接入串口后用 `--gimbal`，固定目标、底盘和大 yaw，只转小 yaw 和 pitch。比较各姿态下同一板心的局部世界坐标。再固定云台，绕板面法线转动板子，观察 `board_roll` 是否随之变化，板心和法线是否稳定。
 4. `armor_tilt_deg: 112` 对应标称法线仰角 22°。新增的 `solver_pitch_sigma_deg: 15` 控制选解时对标称角度的偏好，越大越弱。两者都不限制拟合范围。远距离、接近竖直或实际倾角偏离标称值较多时，单帧平面双解仍可能混淆。
 5. `solver_corner_sigma_px` 当前 0.5 px，是单个角点每个分量的标准差初值。`solver_max_error_px` 当前 5 px，比较拟合后最大角点残差。六自由度拟合可以把单点偏差分摊到四角，门限偏宽时可能接受位置明显错误的结果。实拍时同时对照板心真值和拒绝率。局部协方差无法覆盖标定偏差、错误选解或系统性端点偏移。
 
@@ -222,7 +227,7 @@ vision-engineering-lessons.md  工程经验笔记
 
 - **检测参数**：`detector_tuning` 实时调 `classic` 全部参数（左图叠加灯条与配对，右图闭运算二值图），ESC 打印可粘贴的 YAML；`model` 只有 `score_threshold`
 - **相机内参**：`capture` 摆 15~20 个姿势（画面四角/中心、远近、两轴倾斜 20~40°；角点识别到才允许存图）→ `camera_calib` 逐张打印重投影误差并输出 `camera_matrix` / `distort_coeffs`；棋盘格几何在 `configs/calibration.yaml`（`pattern_cols` / `pattern_rows` 是内角点数，`square_mm` 边长），平均重投影 <0.5px 可用。改了 `image_flip` 必须重标或手工镜像（$c_x\to W-1-c_x$、$c_y\to H-1-c_y$、$p_1,p_2$ 取反，$k_1,k_2,k_3$ 不变）
-- **手眼**：棋盘格与底盘固定、`com_port` 指向电控（工具只读串口）；`handeye_calib` 按 `s` 采 8~15 组（yaw/pitch 各动 ≥5°、棋盘格完整在画面内）、`d` 撤销、`q` 解算；判据 roll 分离度 <0.05、重投影 <1px；粘贴后跑 `solver_test` / `tracker_test`。`pitch_axis_offset_mm` 只有 z 分量，x/y 是规范自由度（工具固定 0）
+- **手眼标定**时固定棋盘格、底盘和大 yaw，采样时只转小 yaw 和 pitch，避免触发大 yaw 接管。`com_port` 指向电控，工具只读串口。在 `handeye_calib` 中按 `s` 采 8~15 组（两轴各动 ≥5°、棋盘格完整在画面内），按 `d` 撤销，按 `q` 解算。检查 roll 分离度 <0.05、重投影 <1px。填入标定结果后跑 `solver_test` / `tracker_test`。`pitch_axis_offset_mm` 只有 z 分量，x/y 是规范自由度（工具固定 0）。
 - **弹道阻力**：静止靶 3~7m 各 10 发取**纵向**中位数（横向受 yaw 与风影响），距离误差 <5cm，先填实测 `bullet_speed`；`drag_fit configs/auto_aim.yaml 5,18 7,52` 反解 $k$ 与逐组残差，RMS >10mm 判不是纯二次阻力；一维解析式比二维保守约 35%，得到的是有效系数（不是 $C_d$），填入 `air_drag_k` 即可
 
 ### 3.8 下位机通信
@@ -231,13 +236,14 @@ vision-engineering-lessons.md  工程经验笔记
 
 | 方向 | 长度 | 内容 |
 |---|---|---|
-| 电控 → 视觉 | 28B | 相机光轴世界 yaw/pitch 及角速度、弹速、id |
-| 视觉 → 电控 | 29B | mode（0 不控制 / 1 控制不开火 / 2 控制并开火）、目标绝对 yaw/pitch 及一二阶导 |
+| 电控 → 视觉 | 28B | 小 yaw 角和小 yaw 轴角速度、pitch 角和角速度、弹速、id |
+| 视觉 → 电控 | 29B | mode（0 不控制 / 1 控制不开火 / 2 控制并开火）、相对小 yaw 零位的目标 yaw、目标 pitch 及两轴一二阶导 |
 
 - CRC16 查表右移、反射多项式 `0x8408`、初值 `0xFFFF`、无最终异或（`"123456789"` → `0x6F91`）
 - 读非阻塞排空取最新帧；写非阻塞，电控收不下就丢，靠帧头 + CRC 重对齐；析构前 `tcdrain` 保证最后的 mode 0 发出
 - 带宽 200Hz × 28B = 5.6kB/s（115200 单向上限 11.5kB/s），物理上限约 410Hz
-- 收发两向 yaw 都是相机光轴世界航向，大小 yaw 由电控合成；视觉内部 yaw 向右为正、电控帧里向右为负，`Gimbal::read` / `send` 对 yaw / yaw_vel / yaw_acc 统一取反；`pitch` 向上为正直传
+- 小 yaw 零位随大 yaw 转动，回传帧没有独立的大 yaw 角度或角速度。
+- 视觉内部统一使用右手系，x 向右、y 向下、z 向前。yaw 向右为正，pitch 向上为正。只有 [gimbal.cpp](src/gimbal.cpp) 在串口边界适配电控符号，接收时对 yaw 和 yaw_vel 取反，发送时对 yaw、yaw_vel 和 yaw_acc 取反，pitch 及其导数直传。PlotJuggler 的 `tx/` 记录转换前的视觉值。
 - 前馈四项（`yaw_vel` / `pitch_vel` / `yaw_acc` / `pitch_acc`）由 `Aimer` 算出，丢失目标时全部清零；`com_port` 留空即离线模式（read 不更新姿态、send 丢弃）
 
 ### 3.9 实时曲线
@@ -257,7 +263,7 @@ vision-engineering-lessons.md  工程经验笔记
 | `err/` | `yaw_deg` `pitch_deg`（`tx` 减 `gimbal`） |
 | `fire/` | `miss_mm` `miss_med_mm` `miss_max_mm` `err_deg` `aim_ms` `shoot`（`miss_med_mm` / `miss_max_mm` 只有 `aimer_test` 推） |
 
-推出去的所有角量都折成度；没有解算结果时目标相关字段填 0，用 `solver/solved` 判断该段是否有效。
+`predict/theta_deg` 的单位为 °，`predict/omega_deg` 的单位为 °/s，`quality/omega_sigma_rad_s` 的单位为 rad/s。`gimbal/yaw_vel_deg` 记录小 yaw 轴角速度，`tx/yaw_vel_deg` 记录指令前馈角速度，两者的单位均为 °/s。没有解算结果时目标相关字段填 0，用 `solver/solved` 判断该段是否有效。
 
 ### 静止单板噪声估计
 
