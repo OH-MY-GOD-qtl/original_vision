@@ -278,9 +278,19 @@ try
         return 0;
     }
     bool manual = false;
-    const auto serial_mode = bench::parse_mode(argc, argv, &manual);
-    if (!serial_mode)
-        return 1;
+    auto serial_mode = vision::SerialMode::Default;
+    if (argc < 2 || argv[1][0] == '-')
+        throw std::invalid_argument("请提供配置路径，用 --help 查看用法");
+    for (int i = 2; i < argc; ++i)
+    {
+        const std::string option = argv[i];
+        if (option == "--manual" && !manual)
+            manual = true;
+        else if (option == "--offline" && serial_mode == vision::SerialMode::Default)
+            serial_mode = vision::SerialMode::Offline;
+        else
+            throw std::invalid_argument("未知或重复选项 " + option);
+    }
     const std::string path = argv[1];
     Shared shared(path, manual);
     // Detector 构造会设置 OpenCV 全局线程数，两个实例都在启动采集前建好。
@@ -290,7 +300,7 @@ try
     vision::Camera front(path);
     vision::Camera2 rear(path);
     std::signal(SIGINT, [](int) { interrupted = 1; });
-    Receiver serial(path, *serial_mode);
+    Receiver serial(path, serial_mode);
     const auto track = [&](View &view)
     {
         const auto t = view.frame.timestamp;

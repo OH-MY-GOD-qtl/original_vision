@@ -12,7 +12,7 @@
 namespace
 {
 using namespace omni;
-using bench::SerialMode;
+using vision::SerialMode;
 using namespace std::chrono_literals;
 
 void check(bool ok, const char *reason)
@@ -96,7 +96,11 @@ int main(int argc, char **argv)
     const Config online(cfg, port);
     {
         Receiver skipped(online.path, SerialMode::Offline);
-        check(!skipped.latest().opened && skipped.at(Clock::now()).usable, "--offline 仍打开串口");
+        const auto rx = skipped.latest();
+        const auto pose = skipped.at(Clock::now());
+        check(!rx.opened && !rx.valid && rx.bullet_speed == cfg["bullet_speed"].as<double>() &&
+                  pose.usable && pose.yaw == 0 && pose.pitch == 0 && pose.gap_ms == -1,
+              "--offline 应复用零姿态和配置弹速，且无串口样本");
     }
     check_serial(online.path, timeout, master);
     close(master);
@@ -104,6 +108,7 @@ int main(int argc, char **argv)
     const Config offline(cfg, "");
     Receiver serial(offline.path, SerialMode::Default);
     const auto pose = serial.at(Clock::now());
-    check(!serial.latest().opened && pose.usable && pose.yaw == 0 && pose.pitch == 0,
+    check(!serial.latest().opened && serial.latest().bullet_speed == cfg["bullet_speed"].as<double>() &&
+              pose.usable && pose.yaw == 0 && pose.pitch == 0 && pose.gap_ms == -1,
           "显式离线模式未使用零姿态");
 }

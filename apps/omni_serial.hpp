@@ -5,7 +5,7 @@
 #include <mutex>
 #include <thread>
 
-#include "bench_serial.hpp"
+#include "gimbal.hpp"
 #include "omni_view.hpp"
 
 namespace omni
@@ -30,7 +30,7 @@ struct Feedback
 class Receiver
 {
   public:
-    Receiver(const std::string &path, bench::SerialMode mode) : gimbal_(path, mode)
+    Receiver(const std::string &path, vision::SerialMode mode) : gimbal_(path, mode)
     {
         const auto cfg = YAML::LoadFile(path);
         max_age_ms_ = cfg["omni_view"]["serial_max_age_ms"].as<int>();
@@ -49,12 +49,10 @@ class Receiver
 
     Exposure at(Time t) const
     {
-        if (!gimbal_.opened())
-            return {0, 0, -1, true}; // 离线时使用静态零姿态
         std::lock_guard<std::mutex> lock(mutex_);
         const auto now = Clock::now();
         const auto a = gimbal_.attitude_at(t);
-        const bool usable = valid(a) && valid(gimbal_.attitude_at(now));
+        const bool usable = !gimbal_.opened() || (valid(a) && valid(gimbal_.attitude_at(now)));
         return {a.yaw, a.pitch, gap_ms(a), usable};
     }
 
@@ -62,8 +60,6 @@ class Receiver
     {
         Feedback rx;
         rx.opened = gimbal_.opened();
-        if (!rx.opened)
-            return rx;
         std::lock_guard<std::mutex> lock(mutex_);
         const auto a = gimbal_.attitude_at(Clock::now());
         rx.valid = valid(a);
@@ -101,7 +97,7 @@ class Receiver
     }
 
     int max_age_ms_;
-    bench::TestGimbal gimbal_;
+    vision::Gimbal gimbal_;
     mutable std::mutex mutex_;
     std::atomic_bool stop_{false};
     std::thread worker_;
