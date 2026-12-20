@@ -1,6 +1,6 @@
 // 双路只读验证。前视海康做解算和跟踪，后视 D435 只做检测。串口只收不发。
-// ./build/apps/omni_aim configs/auto_aim.yaml [--headless] [--manual]
-// 窗口模式按 q 或 Esc 退出，两种模式都支持 Ctrl+C。
+// ./build/apps/omni_aim configs/auto_aim.yaml [--manual] [--offline]
+// 始终显示前后画面，按 q、Esc 或 Ctrl+C 退出。
 #include <atomic>
 #include <csignal>
 #include <cstdio>
@@ -10,12 +10,8 @@
 #include <mutex>
 #include <optional>
 #include <string>
-#include <thread>
 #include <utility>
 #include <vector>
-
-#include <poll.h>
-#include <unistd.h>
 
 #include <opencv2/highgui.hpp>
 
@@ -63,8 +59,7 @@ struct Shared
 
 // 相机和检测器各归一路，锁只保护最新结果。发布后不再改写该帧的像素。
 template <class Camera, class Process>
-void capture(Camera &camera, vision::Detector &detector, Shared &shared, Side side, bool headless,
-             Process process)
+void capture(Camera &camera, vision::Detector &detector, Shared &shared, Side side, Process process)
 {
     vision::Frame frame;
     View &latest = side == Side::Front ? shared.front : shared.rear;
@@ -76,8 +71,7 @@ void capture(Camera &camera, vision::Detector &detector, Shared &shared, Side si
         View view;
         view.armors = detector.detect(frame.img);
         view.frame.timestamp = frame.timestamp;
-        if (!headless)
-            view.frame.img = std::move(frame.img);
+        view.frame.img = std::move(frame.img);
         const std::chrono::duration<double> elapsed = frame.timestamp - latest.frame.timestamp;
         if (elapsed.count() > 0 && latest.frame.timestamp != Time{})
             view.fps = 1.0 / elapsed.count();
@@ -162,7 +156,7 @@ void publish(vision::Plotter &plotter, Time now, const View &front, const View &
     const int n = std::snprintf(
         json, sizeof json,
         R"({"timestamp":%.6f,"data":{)"
-        R"("gimbal/enabled":%d,"gimbal/rx_valid":%d,"gimbal/rx_age_ms":%.3f,)"
+        R"("gimbal/opened":%d,"gimbal/enabled":%d,"gimbal/rx_valid":%d,"gimbal/rx_age_ms":%.3f,)"
         R"("gimbal/yaw_deg":%.3f,"gimbal/pitch_deg":%.3f,)"
         R"("gimbal/yaw_vel_deg":%.3f,"gimbal/pitch_vel_deg":%.3f,"gimbal/bullet_speed":%.2f,)"
         R"("gimbal/sample_gap_ms":%.3f,"front/pose_valid":%d,)"
@@ -173,8 +167,8 @@ void publish(vision::Plotter &plotter, Time now, const View &front, const View &
         R"("omni/turn_state":%d,"omni/task_id":%u,"omni/turn_angle_deg":%.2f,)"
         R"("omni/turn_elapsed_ms":%lld,"omni/cooldown_ms":%lld,"omni/turn_requests":%u,)"
         R"("omni/front_interrupts":%u,"omni/turn_completed":%u,"omni/turn_timeouts":%u}})",
-        std::chrono::duration<double>(now.time_since_epoch()).count(), rx.enabled, rx.valid,
-        rx.age_ms, rx.yaw * rad2deg, rx.pitch * rad2deg, rx.yaw_vel * rad2deg,
+        std::chrono::duration<double>(now.time_since_epoch()).count(), rx.opened, rx.opened,
+        rx.valid, rx.age_ms, rx.yaw * rad2deg, rx.pitch * rad2deg, rx.yaw_vel * rad2deg,
         rx.pitch_vel * rad2deg, rx.bullet_speed, a.gap_ms, front_ok && a.usable, a.yaw * rad2deg,
         a.pitch * rad2deg, front_ok, front_ok ? front.fps : 0, age_ms(front, now),
         front_ok ? front.armors.size() : 0, front_ok ? static_cast<int>(front.state) : -1, rear_ok,
@@ -187,27 +181,13 @@ void publish(vision::Plotter &plotter, Time now, const View &front, const View &
         plotter.send(json);
 }
 
-// 无窗口时通过终端输入单字符并回车，未输入时继续采样。
-int terminal_key()
-{
-    pollfd input{STDIN_FILENO, POLLIN, 0};
-    char key;
-    if (poll(&input, 1, 0) > 0 && (input.revents & POLLIN) && read(STDIN_FILENO, &key, 1) == 1)
-        return key;
-    return -1;
-}
-
-void observe(Shared &shared, const Receiver &serial, bool headless, bool manual,
+void observe(Shared &shared, const Receiver &serial, bool manual,
              const std::future<void> &front_task, const std::future<void> &rear_task)
 {
     vision::Plotter plotter;
     const char *window = "omni_aim | read only";
-    cv::Mat canvas;
-    if (!headless)
-    {
-        cv::namedWindow(window, cv::WINDOW_NORMAL);
-        canvas.create(575, 1280, CV_8UC3);
-    }
+    cv::namedWindow(window, cv::WINDOW_NORMAL);
+    cv::Mat canvas(575, 1280, CV_8UC3);
     std::optional<Status> previous;
     bool last_valid = false;
     Time last_log{};
@@ -241,9 +221,9 @@ void observe(Shared &shared, const Receiver &serial, bool headless, bool manual,
         }
         const auto rx = serial.latest();
         publish(plotter, now, front, rear, front_ok, rear_ok, status, hits, rx, turn);
-        const char *link = !rx.enabled ? "OFF" : (rx.valid ? "OK" : "INVALID");
+        const char *link = !rx.opened ? "OFFLINE" : (rx.valid ? "RX OK" : "RX INVALID");
         const auto info =
-            cv::format("READ ONLY   %s   front %s   rear %d/%d   RX %s %.1f ms", label(status),
+            cv::format("READ ONLY   %s   front %s   rear %d/%d   %s %.1f ms", label(status),
                        front_ok ? vision::track_label(front.state) : "n/a", hits,
                        monitor.required(), link, rx.age_ms);
         const auto task =
@@ -264,28 +244,15 @@ void observe(Shared &shared, const Receiver &serial, bool headless, bool manual,
             last_log = now;
         }
         previous_turn = turn;
-        int key;
-        if (headless)
-        {
-            std::this_thread::sleep_for(10ms);
-            key = manual ? terminal_key() : -1;
-        }
-        else
-        {
-            draw(canvas({0, 0, 640, 480}), front, "HIK FRONT", now, front_ok);
-            draw(canvas({640, 0, 640, 480}), rear, "D435 REAR", now, rear_ok);
-            canvas.rowRange(480, canvas.rows).setTo(cv::Scalar(20, 20, 20));
-            cv::putText(canvas, info, {15, 512}, cv::FONT_HERSHEY_SIMPLEX, 0.75,
-                        status == Status::RearCandidate ? vision::color_text : cv::Scalar::all(235),
-                        2);
-            cv::putText(canvas, task, {15, 555}, cv::FONT_HERSHEY_SIMPLEX, 0.6, vision::color_text,
-                        2);
-            cv::imshow(window, canvas);
-            key = cv::waitKey(10);
-            if (cv::getWindowProperty(window, cv::WND_PROP_VISIBLE) == 0)
-                break;
-        }
-        if (key == 'q' || key == 27)
+        draw(canvas({0, 0, 640, 480}), front, "HIK FRONT", now, front_ok);
+        draw(canvas({640, 0, 640, 480}), rear, "D435 REAR", now, rear_ok);
+        canvas.rowRange(480, canvas.rows).setTo(cv::Scalar(20, 20, 20));
+        cv::putText(canvas, info, {15, 512}, cv::FONT_HERSHEY_SIMPLEX, 0.75,
+                    status == Status::RearCandidate ? vision::color_text : cv::Scalar::all(235), 2);
+        cv::putText(canvas, task, {15, 555}, cv::FONT_HERSHEY_SIMPLEX, 0.6, vision::color_text, 2);
+        cv::imshow(window, canvas);
+        const int key = cv::waitKey(10);
+        if (key == 'q' || key == 27 || cv::getWindowProperty(window, cv::WND_PROP_VISIBLE) == 0)
             break;
         if (manual && (key == 'a' || key == 'd' || key == 's'))
         {
@@ -302,24 +269,18 @@ void observe(Shared &shared, const Receiver &serial, bool headless, bool manual,
 int main(int argc, char **argv)
 try
 {
-    bool headless = false, manual = false;
-    for (int i = 2; i < argc; ++i)
+    if (argc == 2 && std::string(argv[1]) == "--help")
     {
-        const std::string option = argv[i];
-        if (option == "--headless")
-            headless = true;
-        else if (option == "--manual")
-            manual = true;
-        else
-            throw std::invalid_argument("未知选项 " + option);
-    }
-    if (argc < 2 || std::string(argv[1]) == "--help")
-    {
-        std::printf("用法：%s configs/auto_aim.yaml [--headless] [--manual]\n"
-                    "只读模拟，手动反馈 a 开始 / d 完成 / s 停止，终端模式需回车。\n",
+        std::printf("用法：%s configs/auto_aim.yaml [--manual] [--offline]\n"
+                    "默认打开串口并读取回传，--offline 不打开串口。\n"
+                    "--manual 窗口按键 a 开始 / d 完成 / s 停止。\n",
                     argv[0]);
-        return argc < 2 ? 1 : 0;
+        return 0;
     }
+    bool manual = false;
+    const auto serial_mode = bench::parse_mode(argc, argv, &manual);
+    if (!serial_mode)
+        return 1;
     const std::string path = argv[1];
     Shared shared(path, manual);
     // Detector 构造会设置 OpenCV 全局线程数，两个实例都在启动采集前建好。
@@ -329,7 +290,7 @@ try
     vision::Camera front(path);
     vision::Camera2 rear(path);
     std::signal(SIGINT, [](int) { interrupted = 1; });
-    Receiver serial(path);
+    Receiver serial(path, *serial_mode);
     const auto track = [&](View &view)
     {
         const auto t = view.frame.timestamp;
@@ -344,17 +305,15 @@ try
         const auto target = tracker.track(view.armors, t);
         view.state = target ? target->state : vision::TrackState::Lost;
     };
-    const auto run_front = [&]
-    { capture(front, front_detector, shared, Side::Front, headless, track); };
-    const auto run_rear = [&]
-    { capture(rear, rear_detector, shared, Side::Rear, headless, [](View &) {}); };
+    const auto run_front = [&] { capture(front, front_detector, shared, Side::Front, track); };
+    const auto run_rear = [&] { capture(rear, rear_detector, shared, Side::Rear, [](View &) {}); };
     auto front_task = std::async(std::launch::async, run_front);
     std::future<void> rear_task;
     std::exception_ptr error;
     try
     {
         rear_task = std::async(std::launch::async, run_rear);
-        observe(shared, serial, headless, manual, front_task, rear_task);
+        observe(shared, serial, manual, front_task, rear_task);
     }
     catch (...)
     {

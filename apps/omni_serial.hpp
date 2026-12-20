@@ -2,12 +2,10 @@
 
 #include <atomic>
 #include <cmath>
-#include <cstdio>
 #include <mutex>
-#include <optional>
 #include <thread>
 
-#include "gimbal.hpp"
+#include "bench_serial.hpp"
 #include "omni_view.hpp"
 
 namespace omni
@@ -22,7 +20,7 @@ struct Exposure
 
 struct Feedback
 {
-    bool enabled = false, valid = false;
+    bool opened = false, valid = false;
     double age_ms = -1;
     double yaw = 0, pitch = 0, yaw_vel = 0, pitch_vel = 0, bullet_speed = 0;
 };
@@ -32,25 +30,14 @@ struct Feedback
 class Receiver
 {
   public:
-    explicit Receiver(const std::string &path)
+    Receiver(const std::string &path, bench::SerialMode mode) : gimbal_(path, mode)
     {
         const auto cfg = YAML::LoadFile(path);
         max_age_ms_ = cfg["omni_view"]["serial_max_age_ms"].as<int>();
         if (max_age_ms_ <= 0)
             throw std::invalid_argument("serial_max_age_ms 必须为正");
-        enabled_ = !cfg["com_port"].as<std::string>().empty();
-        if (!enabled_)
-            return;
-        try
-        {
-            gimbal_.emplace(path);
-        }
-        catch (const std::runtime_error &e)
-        {
-            std::fprintf(stderr, "[omni_aim] %s，保留双路检测，暂停解算\n", e.what());
-            return;
-        }
-        worker_ = std::thread(&Receiver::receive, this);
+        if (gimbal_.opened())
+            worker_ = std::thread(&Receiver::receive, this);
     }
 
     ~Receiver()
@@ -62,32 +49,30 @@ class Receiver
 
     Exposure at(Time t) const
     {
-        if (!enabled_)
-            return {0, 0, -1, true}; // 仅显式留空串口时使用静态零姿态
-        if (!gimbal_)
-            return {};
+        if (!gimbal_.opened())
+            return {0, 0, -1, true}; // 离线时使用静态零姿态
         std::lock_guard<std::mutex> lock(mutex_);
         const auto now = Clock::now();
-        const auto a = gimbal_->attitude_at(t);
-        const bool usable = valid(a) && valid(gimbal_->attitude_at(now));
+        const auto a = gimbal_.attitude_at(t);
+        const bool usable = valid(a) && valid(gimbal_.attitude_at(now));
         return {a.yaw, a.pitch, gap_ms(a), usable};
     }
 
     Feedback latest() const
     {
         Feedback rx;
-        rx.enabled = enabled_;
-        if (!gimbal_)
+        rx.opened = gimbal_.opened();
+        if (!rx.opened)
             return rx;
         std::lock_guard<std::mutex> lock(mutex_);
-        const auto a = gimbal_->attitude_at(Clock::now());
+        const auto a = gimbal_.attitude_at(Clock::now());
         rx.valid = valid(a);
         rx.age_ms = gap_ms(a);
         rx.yaw = a.yaw;
         rx.pitch = a.pitch;
-        rx.yaw_vel = gimbal_->yaw_vel();
-        rx.pitch_vel = gimbal_->pitch_vel();
-        rx.bullet_speed = gimbal_->bullet_speed();
+        rx.yaw_vel = gimbal_.yaw_vel();
+        rx.pitch_vel = gimbal_.pitch_vel();
+        rx.bullet_speed = gimbal_.bullet_speed();
         return rx;
     }
 
@@ -109,15 +94,14 @@ class Receiver
         {
             {
                 std::lock_guard<std::mutex> lock(mutex_);
-                gimbal_->read();
+                gimbal_.read();
             }
             std::this_thread::sleep_for(Ms(1));
         }
     }
 
     int max_age_ms_;
-    bool enabled_;
-    std::optional<vision::Gimbal> gimbal_;
+    bench::TestGimbal gimbal_;
     mutable std::mutex mutex_;
     std::atomic_bool stop_{false};
     std::thread worker_;

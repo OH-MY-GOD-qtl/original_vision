@@ -12,6 +12,7 @@
 namespace
 {
 using namespace omni;
+using bench::SerialMode;
 using namespace std::chrono_literals;
 
 void check(bool ok, const char *reason)
@@ -40,8 +41,8 @@ struct Config
 
 void check_serial(const std::string &path, Ms timeout, int master)
 {
-    Receiver serial(path);
-    check(serial.latest().enabled && serial.latest().age_ms == -1 &&
+    Receiver serial(path, SerialMode::Default);
+    check(serial.latest().opened && serial.latest().age_ms == -1 &&
               !serial.at(Clock::now()).usable,
           "首帧前误用零姿态");
 
@@ -93,12 +94,16 @@ int main(int argc, char **argv)
     const auto port = ptsname(master);
     check(port != nullptr, "无法获取伪终端路径");
     const Config online(cfg, port);
+    {
+        Receiver skipped(online.path, SerialMode::Offline);
+        check(!skipped.latest().opened && skipped.at(Clock::now()).usable, "--offline 仍打开串口");
+    }
     check_serial(online.path, timeout, master);
     close(master);
 
     const Config offline(cfg, "");
-    Receiver serial(offline.path);
+    Receiver serial(offline.path, SerialMode::Default);
     const auto pose = serial.at(Clock::now());
-    check(!serial.latest().enabled && pose.usable && pose.yaw == 0 && pose.pitch == 0,
+    check(!serial.latest().opened && pose.usable && pose.yaw == 0 && pose.pitch == 0,
           "显式离线模式未使用零姿态");
 }
