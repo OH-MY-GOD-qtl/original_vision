@@ -1,5 +1,5 @@
 // 真机全链路可视化：绿框检测 / 深绿框滤波后位置 / 红框红点击打位置
-// 同时把数据推到 PlotJuggler（UDP JSON），指令照常下发（同 apps/auto_aim），按 q 退出
+// 同时把数据推到 PlotJuggler（UDP JSON），默认收发，--offline 跳过串口，按 q 退出
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -13,7 +13,7 @@
 #include "angle.hpp"
 #include "camera.hpp"
 #include "detector.hpp"
-#include "gimbal.hpp"
+#include "../../apps/bench_serial.hpp"
 #include "plotter.hpp"
 #include "solver.hpp"
 #include "tracker.hpp"
@@ -27,8 +27,11 @@ constexpr double lead_scale = 1.0; // 调试用：把击打点相对当前装甲
 
 } // namespace
 
-int main(int, char *argv[])
+int main(int argc, char *argv[])
 {
+    const auto serial_mode = bench::parse_mode(argc, argv);
+    if (!serial_mode)
+        return 1;
     const std::string config_path = argv[1];
 
     vision::Camera camera(config_path);
@@ -36,7 +39,7 @@ int main(int, char *argv[])
     vision::Solver solver(config_path);
     vision::Tracker tracker(config_path);
     vision::Aimer aimer(config_path);
-    vision::Gimbal gimbal(config_path);
+    bench::TestGimbal gimbal(config_path, *serial_mode);
 
     vision::Plotter plotter;
 
@@ -52,9 +55,7 @@ int main(int, char *argv[])
         const double dt = std::chrono::duration<double>(frame.timestamp - last).count();
         last = frame.timestamp;
 
-        gimbal.read();
-        // 解算用拍照那一刻的姿态；aimer 仍取最新姿态，判的是此刻有没有对准
-        const auto attitude = gimbal.attitude_at(frame.timestamp);
+        const auto attitude = gimbal.sample(frame.timestamp);
         solver.set_attitude(attitude.yaw, attitude.pitch);
 
         auto armors = detector.detect(frame.img);
@@ -77,9 +78,11 @@ int main(int, char *argv[])
         const double target_pitch = angles.y() * rad2deg;
 
         const auto tracked = tracker.track(armors, frame.timestamp);
-        const auto command = aimer.aim(tracked, gimbal.bullet_speed(), gimbal.yaw(),
-                                       gimbal.pitch(), frame.timestamp);
+        auto command = aimer.aim(tracked, gimbal.bullet_speed(), gimbal.yaw(),
+                                 gimbal.pitch(), frame.timestamp);
 
+        if (attitude.sample_gap_s < 0)
+            command.shoot = false; // 零姿态不能证明实际对准
         gimbal.send(command); // 先发再画：后面的上屏和图元耗时不进下发延迟
 
         const double gimbal_yaw = gimbal.yaw() * rad2deg;

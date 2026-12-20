@@ -2,7 +2,6 @@
 // 终端打印每块板的距离 / 世界坐标 / 角度 / 重投影误差，并统计静止目标的噪声
 #include <cmath>
 #include <cstdio>
-#include <optional>
 #include <string>
 #include <vector>
 
@@ -13,7 +12,7 @@
 #include "angle.hpp"
 #include "camera.hpp"
 #include "detector.hpp"
-#include "gimbal.hpp"
+#include "../../apps/bench_serial.hpp"
 #include "solver.hpp"
 #include "viz.hpp"
 
@@ -120,19 +119,15 @@ void show_measurement(cv::Mat &image, const vision::Solver &solver, const vision
 
 int main(int argc, char *argv[])
 {
-    if (argc < 2 || argc > 3 || (argc == 3 && std::string(argv[2]) != "--gimbal"))
-    {
-        std::fprintf(stderr, "用法：solver_test configs/auto_aim.yaml [--gimbal]\n");
+    const auto serial_mode = bench::parse_mode(argc, argv);
+    if (!serial_mode)
         return 1;
-    }
     const std::string config_path = argv[1];
 
     vision::Camera camera(config_path);
     vision::Detector detector(config_path);
     vision::Solver solver(config_path);
-    std::optional<vision::Gimbal> gimbal; // 默认仍可只接相机
-    if (argc == 3)
-        gimbal.emplace(config_path); // 只读姿态，不下发指令
+    bench::TestGimbal gimbal(config_path, *serial_mode);
 
     vision::Frame frame;
     cv::namedWindow("solver_test", cv::WINDOW_NORMAL);
@@ -142,12 +137,8 @@ int main(int argc, char *argv[])
     while (true)
     {
         camera.read(frame);
-        if (gimbal)
-        {
-            gimbal->read();
-            const auto attitude = gimbal->attitude_at(frame.timestamp);
-            solver.set_attitude(attitude.yaw, attitude.pitch);
-        }
+        const auto attitude = gimbal.sample(frame.timestamp);
+        solver.set_attitude(attitude.yaw, attitude.pitch);
 
         auto armors = detector.detect(frame.img);
         for (auto &armor : armors) // 与总链路一致：检测完立刻解算

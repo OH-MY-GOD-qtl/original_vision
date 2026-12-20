@@ -1,6 +1,6 @@
-// 开火门真机工具：miss / on_target / shoot 上屏并推 PlotJuggler，只读不发指令，按 q 退出
+// 开火门真机工具：miss / on_target / shoot 上屏并推 PlotJuggler，下发跟随指令，按 q 退出
 // 量 fire_miss_mm 看这一屏：近 100 帧中位数是稳态偏差，最大值是对准瞬间的抖动
-// 云台姿态靠串口回传，com_port 留空时 yaw/pitch 恒为 0，miss 没有意义
+// 云台姿态靠串口回传，无回传时用零姿态，miss 仅供模拟
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -16,7 +16,7 @@
 #include "angle.hpp"
 #include "camera.hpp"
 #include "detector.hpp"
-#include "gimbal.hpp"
+#include "../../apps/bench_serial.hpp"
 #include "plotter.hpp"
 #include "solver.hpp"
 #include "tracker.hpp"
@@ -39,8 +39,11 @@ std::pair<double, double> max_and_median(std::vector<double> v)
 
 } // namespace
 
-int main(int, char *argv[])
+int main(int argc, char *argv[])
 {
+    const auto serial_mode = bench::parse_mode(argc, argv);
+    if (!serial_mode)
+        return 1;
     const std::string config_path = argv[1];
 
     vision::Camera camera(config_path);
@@ -48,7 +51,7 @@ int main(int, char *argv[])
     vision::Solver solver(config_path);
     vision::Tracker tracker(config_path);
     vision::Aimer aimer(config_path);
-    vision::Gimbal gimbal(config_path); // 只看不发：本工具不调 send
+    bench::TestGimbal gimbal(config_path, *serial_mode);
 
     vision::Plotter plotter;
 
@@ -61,9 +64,7 @@ int main(int, char *argv[])
     while (true)
     {
         camera.read(frame);
-        gimbal.read();
-        // 解算用拍照那一刻的姿态；aimer 仍取最新姿态，判的是此刻有没有对准
-        const auto attitude = gimbal.attitude_at(frame.timestamp);
+        const auto attitude = gimbal.sample(frame.timestamp);
         solver.set_attitude(attitude.yaw, attitude.pitch);
 
         auto armors = detector.detect(frame.img);
@@ -73,6 +74,10 @@ int main(int, char *argv[])
         const auto tracked = tracker.track(armors, frame.timestamp);
         const auto command = aimer.aim(tracked, gimbal.bullet_speed(), gimbal.yaw(),
                                        gimbal.pitch(), frame.timestamp);
+
+        auto follow = command;
+        follow.shoot = false; // 保留开火门计算结果供观察，实际只发跟随指令
+        gimbal.send(follow);
 
         if (!command.is_empty) // 丢失期 miss 恒为 0，混进来会把中位数拉低
         {
@@ -85,12 +90,12 @@ int main(int, char *argv[])
         const double miss_mm = command.miss * 1000.0;
         const double err_deg = std::atan2(command.miss, command.distance) * rad2deg;
         const double aim_ms = command.aim_s * 1000.0;
-        const int mode = vision::Gimbal::mode_of(command);
+        const int mode = vision::Gimbal::mode_of(follow);
 
         if (command.shoot != fired) // 翻转时刻打一行，配合曲线看阈值
         {
             fired = command.shoot;
-            std::printf("%s  miss %.1f mm  aim %.0f ms  d %.2f m\n", fired ? "fire" : "stop",
+            std::printf("%s  miss %.1f mm  aim %.0f ms  d %.2f m\n", fired ? "gate open" : "gate closed",
                         miss_mm, aim_ms, command.distance);
         }
 
@@ -123,8 +128,8 @@ int main(int, char *argv[])
                                           err_deg, command.distance),
                     cv::Point(10, 30), cv::FONT_HERSHEY_SIMPLEX, 0.7, vision::color_text, 2);
         cv::putText(frame.img,
-                    cv::format("aim %4.0f ms  %s  mode %d", aim_ms,
-                               command.shoot ? "SHOOT" : "hold ", mode),
+                    cv::format("aim %4.0f ms  gate %s  TX mode %d", aim_ms,
+                               command.shoot ? "open" : "closed", mode),
                     cv::Point(10, 60), cv::FONT_HERSHEY_SIMPLEX, 0.7, vision::color_text, 2);
         cv::putText(frame.img,
                     cv::format("last %zu: med %.1f  max %.1f mm", misses.size(), miss_med,

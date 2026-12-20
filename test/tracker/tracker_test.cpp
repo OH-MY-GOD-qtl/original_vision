@@ -1,5 +1,6 @@
 // 真机跟踪测试：绿框检测，深绿框滤波后位置，红框红点击打位置，按 q 退出
 #include <cmath>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -11,7 +12,7 @@
 #include "angle.hpp"
 #include "camera.hpp"
 #include "detector.hpp"
-#include "gimbal.hpp"
+#include "../../apps/bench_serial.hpp"
 #include "solver.hpp"
 #include "tracker.hpp"
 #include "viz.hpp"
@@ -23,8 +24,11 @@ constexpr double lead_scale = 1.0; // 调试用：把击打点相对当前装甲
 
 } // namespace
 
-int main(int, char *argv[])
+int main(int argc, char *argv[])
 {
+    const auto serial_mode = bench::parse_mode(argc, argv);
+    if (!serial_mode)
+        return 1;
     const std::string config_path = argv[1];
 
     vision::Camera camera(config_path);
@@ -32,7 +36,7 @@ int main(int, char *argv[])
     vision::Solver solver(config_path);
     vision::Tracker tracker(config_path);
     vision::Aimer aimer(config_path);
-    vision::Gimbal gimbal(config_path);
+    bench::TestGimbal gimbal(config_path, *serial_mode);
 
     cv::namedWindow("tracker_test", cv::WINDOW_NORMAL);
 
@@ -40,9 +44,7 @@ int main(int, char *argv[])
     while (true)
     {
         camera.read(frame);
-        gimbal.read();
-        // 解算用拍照那一刻的姿态；aimer 仍取最新姿态，判的是此刻有没有对准
-        const auto attitude = gimbal.attitude_at(frame.timestamp);
+        const auto attitude = gimbal.sample(frame.timestamp);
         solver.set_attitude(attitude.yaw, attitude.pitch);
 
         auto armors = detector.detect(frame.img);
@@ -51,6 +53,11 @@ int main(int, char *argv[])
 
         const auto tracked = tracker.track(armors, frame.timestamp);
 
+        auto command = aimer.aim(tracked, gimbal.bullet_speed(), gimbal.yaw(), gimbal.pitch(),
+                                 frame.timestamp);
+        command.shoot = false; // 仅下发跟随指令
+        gimbal.send(command);
+
         for (const auto &armor : armors) // 绿框：本帧检测且解算成功
         {
             if (!armor.solved)
@@ -58,8 +65,6 @@ int main(int, char *argv[])
             vision::draw_quad(frame.img, armor.corners, vision::color_detected);
         }
 
-        const auto command = aimer.aim(tracked, gimbal.bullet_speed(), gimbal.yaw(), gimbal.pitch(),
-                                       frame.timestamp);
         if (tracked)
         {
             // 两组板在不同高度绕同一竖轴旋转。
