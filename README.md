@@ -122,7 +122,7 @@ trtexec --onnx=assets/yolo/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx \
 ./build/tracker_test configs/auto_aim.yaml --offline
 ```
 
-下表中的五个工具共用[串口参数和初始化逻辑](apps/bench_serial.hpp)。配置了 `com_port` 时，默认打开串口并读取回传，打开失败会报错。只有 `--offline` 跳过打开。若配置本身留空，则全局禁用串口。按 `q` 退出窗口。
+下表中的五个工具都由 [Gimbal](src/gimbal.cpp) 处理串口初始化和离线行为。四个单相机工具共用[测试参数解析](test/gimbal/serial_args.hpp)，[omni_aim](apps/omni_aim.cpp) 独立解析 `--manual` 和 `--offline`。配置了 `com_port` 时，默认打开串口并读取回传，打开失败会报错。只有 `--offline` 跳过打开。若配置本身留空，则全局禁用串口。按 `q` 退出窗口。
 
 | 工具 | 默认 | `--offline` |
 |---|---|---|
@@ -261,7 +261,7 @@ vision-engineering-lessons.md  本地个人工程笔记，由 .gitignore 排除
 - **六自由度拟合**（`src/solver_fit.cpp`）用 Gauss-Newton 联合优化世界系 `[x,y,z,yaw,pitch,roll]`。试探步越界或代价上升时最多回溯三次，每次步长减半，每个候选总共最多线性化八次。板面旋转为 `Ry(yaw + π) Rx(-pitch) Rz(roll)`。yaw 和 pitch 描述朝外法线，仰角向上为正，roll 绕板面向内法线自转，从正面看顺时针为正。退化、背面或残差超限的候选会被丢弃。没有有效候选时清零结果并置 `solved=false`。
 - **投影和协方差**使用完整位姿计算 `repr`，对六维信息矩阵求逆，取 `[x,y,z,yaw]` 对应的 4×4 子矩阵传给跟踪器。跟踪器只估计板面的 yaw，跟踪框按标称倾角和零 roll 绘制。实测四角用 `project(xyz, yaw, pitch, roll)` 重建，各角度采用弧度。
 - **测量权重**从 `Armor::covariance` 出发，按世界系光心到板心的单位方向，分别给垂直视线的两个轴、深度和 yaw 加上 `track_lateral_noise`、`track_depth_noise`、`track_yaw_noise`。保留原有相关性。位置两项暂沿用原方差 0.01 m²，尚未实测。
-- **模块边界**：一个模块一个静态库（target 名 = 模块名），构造函数只收 `config_path`；耦合只经共享类型头（`Frame` / `Armor` / `Target` / `Command` / `angle` / `viz`）；解算失败沿 `Armor::solved` 传递，丢失超时返回 `nullopt`；相机 SDK 头只在 `camera.cpp` / `camera2.cpp` 包含（头里前置声明）；只有 `apps/auto_aim` 与 `auto_aim_test` 调 `Gimbal::send`
+- **模块边界**：一个模块一个静态库（target 名 = 模块名），模块从 `config_path` 读取配置，`Gimbal` 可额外指定 `SerialMode::Offline`；耦合只经共享类型头（`Frame` / `Armor` / `Target` / `Command` / `angle` / `viz`）；解算失败沿 `Armor::solved` 传递，丢失超时返回 `nullopt`；相机 SDK 头只在 `camera.cpp` / `camera2.cpp` 包含（头里前置声明）；`apps/auto_aim`、`auto_aim_test`、`tracker_test` 和 `aimer_test` 调用 `Gimbal::send`
 - **配置与算法**：`configs/auto_aim.yaml` 是生产可调参数唯一数据源（曝光、检测、内参、手眼、跟踪、瞄准、串口），缺项或类型错误直接抛异常；离线灯条回归用独立夹具 `configs/geometry_test.yaml`，不跟随生产调参；固定几何（4 块板、90° 间距）写在 `Target::armor_count`；`DetectorParams` 定义一次，生产链路与 `detector_tuning` 共用；检测四步公开只为调参；`center_of`、角度换算、`plate_spacing` 等重复实现收口到共享头
 - **跟踪模型**默认采用 11 维 EKF `[cx cy cz vx vy vz θ ω r0 r1 dy]`。圆心匀速，转角匀角速度，三轴加速度及角加速度分别作为连续白噪声。半径和高度差在预测时保持不变。观测仍是世界系 `[x,y,z,yaw]`。
 - **局部运动**　`Target::velocity` 是圆心在局部世界系中的坐标变化率。设 `d` 为从目标圆心指向 0 号板的向量，`theta` 是 `atan2(d.x, d.z)` 对应的连续相位。模型假设该径向与板面朝外法线的水平投影同向。当局部坐标轴方向固定，目标只做平移时，视线角可以改变，径向角保持不变。
