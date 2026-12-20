@@ -27,7 +27,7 @@ void endpoints(const cv::RotatedRect &bar, cv::Point2f &top, cv::Point2f &bottom
 }
 
 // 灯条长度取长边，与 OpenCV 的 width/height 约定无关
-double length(const cv::RotatedRect &bar)
+double length_side(const cv::RotatedRect &bar)
 {
     return std::max(bar.size.width, bar.size.height);
 }
@@ -158,7 +158,7 @@ std::vector<cv::RotatedRect> Detector::find_lightbars(const cv::Mat &mask) const
         const cv::RotatedRect bar = cv::minAreaRect(contour);
         if (bar.size.width * bar.size.height < params_.min_lightbar_area)
             continue; // 面积太小，多半是噪点
-        if (length(bar) < short_side(bar) * params_.min_lightbar_ratio)
+        if (length_side(bar) < short_side(bar) * params_.min_lightbar_ratio)
             continue; // 不够细长
         bars.push_back(bar);
     }
@@ -188,8 +188,8 @@ std::vector<Armor> Detector::pair(const std::vector<cv::RotatedRect> &bars, cons
             const cv::RotatedRect &a = bars[i];
             const cv::RotatedRect &b = bars[j];
 
-            const double h = std::min(length(a), length(b));
-            if (h < std::max(length(a), length(b)) * params_.min_height_ratio)
+            const double h = std::min(length_side(a), length_side(b));
+            if (h < std::max(length_side(a), length_side(b)) * params_.min_height_ratio)
                 continue; // 高度差太大
 
             if (std::abs(tilts[i] - tilts[j]) > params_.max_tilt_diff_deg)
@@ -204,7 +204,7 @@ std::vector<Armor> Detector::pair(const std::vector<cv::RotatedRect> &bars, cons
                 continue; // 间距不像装甲板
 
             // 三项都过了筛，各自落在 [0,1]，加起来就是这对灯条有多不像同一块板
-            const double score = (1.0 - h / std::max(length(a), length(b))) +
+            const double score = (1.0 - h / std::max(length_side(a), length_side(b))) +
                                  std::abs(tilts[i] - tilts[j]) / params_.max_tilt_diff_deg +
                                  dy / (h * params_.max_center_offset);
 
