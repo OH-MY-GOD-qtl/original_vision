@@ -111,6 +111,10 @@ add_subdirectory(apps)
 # 离线回归，不需要相机与串口
 include(CTest)
 if(BUILD_TESTING)
+  add_executable(omni_controller_test test/omni/omni_controller_test.cpp)
+  target_link_libraries(omni_controller_test PRIVATE tracker yaml-cpp)
+  add_test(NAME omni_controller COMMAND omni_controller_test ${CMAKE_SOURCE_DIR}/configs/auto_aim.yaml)
+
   add_executable(omni_view_test test/omni/omni_view_test.cpp)
   target_link_libraries(omni_view_test PRIVATE detector yaml-cpp)
   add_test(NAME omni_view COMMAND omni_view_test

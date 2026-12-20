@@ -19,6 +19,16 @@ omni_view:
   rear_confirm_frames: 3    # 前方为空后，连续几张不同后视帧检出才提示
   serial_max_age_ms: 50     # 回传超时或曝光与最近姿态样本间隔超限时，跳过该帧解算
 
+# 只读决策回放，角度只用于显示，所有时间均为初始测试值
+omni_control:
+  turn_angle_deg: 180.0
+  request_timeout_ms: 300
+  turn_timeout_ms: 3000
+  cancel_timeout_ms: 300
+  cooldown_ms: 1000
+  simulated_turn_ms: 1500    # 自动模拟开始后多久反馈完成
+  manual_timeout_ms: 10000   # --manual 下各阶段留给操作员的确认时间
+
 # ---- 检测 ----
 opencv_threads: 8           # OpenCV 全局线程数，本机扫出 8 最优（32→8 省 0.57ms/帧），换机要重扫
 enemy_color: "blue"         # red 或 blue

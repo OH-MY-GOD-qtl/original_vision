@@ -25,7 +25,7 @@ enum class Status
     RearCandidate
 };
 
-// 两路按各自曝光中点更新，显示线程只查询。计数表示连续有框，不保证是同一辆车。
+// 两路按各自曝光中点更新。计数表示连续有框，不保证是同一辆车。
 class Monitor
 {
   public:
@@ -65,6 +65,13 @@ class Monitor
         }
     }
 
+    // 任务结束前和冷却期内曝光的帧即使迟到，也不能用于下一次确认。
+    void reset_rear(Time resume)
+    {
+        hits_ = 0;
+        resume_ = resume;
+    }
+
     void rear(Time t, bool detected)
     {
         rear_valid_ = !rear_ || t > *rear_;
@@ -76,7 +83,8 @@ class Monitor
         if (!rear_ || t - *rear_ > max_gap_)
             hits_ = 0;
         rear_ = t;
-        if (!detected || !front_ || !empty_since_ || t < *empty_since_ || t - *front_ > max_age_)
+        if ((resume_ && t < *resume_) || !detected || !front_ || !empty_since_ ||
+            t < *empty_since_ || t - *front_ > max_age_)
             hits_ = 0;
         else if (hits_ < required_)
             ++hits_;
@@ -112,6 +120,6 @@ class Monitor
     Ms max_age_{}, max_gap_{};
     int required_ = 0, hits_ = 0;
     bool front_valid_ = false, rear_valid_ = false;
-    std::optional<Time> front_, rear_, empty_since_;
+    std::optional<Time> front_, rear_, empty_since_, resume_;
 };
 } // namespace omni
