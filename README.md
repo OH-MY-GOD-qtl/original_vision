@@ -1,9 +1,17 @@
 # 鼎行·双创战队 自瞄
 
-机器人视觉自瞄：相机 → 检测 → 解算 → 跟踪 → 瞄准 → 开火门 → 串口，全链路已闭环。代码在两台机器上通用：开发机是 Windows + WSL（CUDA 13 / TensorRT 11），部署机是 Jetson Orin（JetPack，CUDA 12.6 / TensorRT 10.3 / aarch64），两边只差 `trtexec` 的路径和引擎要各自重建。
+项目有两个运行入口。上机前请先确认是否需要下发指令。
+
+| 入口 | 用途 | 串口行为 |
+|---|---|---|
+| [auto_aim](apps/auto_aim.cpp) | 海康单相机自瞄，运行检测、解算、跟踪和瞄准闭环 | 接收姿态并下发控制指令 |
+| [omni_aim](apps/omni_aim.cpp) | [双相机全向感知上机测试](#双相机全向感知上机测试)，海康优先，D435 触发模拟转向 | **只读**，转向、取消和完成回执均在本机模拟 |
+
+代码在两台机器上通用：开发机是 Windows + WSL（CUDA 13 / TensorRT 11），部署机是 Jetson Orin（JetPack，CUDA 12.6 / TensorRT 10.3 / aarch64），两边只差 `trtexec` 的路径和引擎要各自重建。
 
 ## 本项目亮点
 
+- 双相机独立采集和检测。后方目标离开视野后保留转向任务，海康单帧检出即可抢占。
 - 哨兵 3V3 专用：只做命中，不做通用平台；单向流水线，模块之间只共享类型头
 - 检测 `model` / `classic` 二选一：TensorRT 四关键点网络与传统色差法，下游不感知
 - 全链路只用曝光中点时刻：设备时钟对时、帧时刻姿态插值、端到端延迟补偿
@@ -24,8 +32,13 @@
 | `Tracker` | 多帧装甲板 → 唯一目标（默认 11 维 EKF，估计圆心、速度、转角、角速度、双半径与高度差） |
 | `Aimer` | 圆周预瞄 + 重力/阻力/端到端延迟补偿；开火门：偏差折算到弹着面，连续达标才置 `shoot` |
 | `Gimbal` | 指令 ↔ 下位机串口（115200 8N1，CRC16） |
+| [Monitor](apps/omni_view.hpp) | 按曝光时刻检查帧龄和后视连续命中，判断前视是否占用 |
+| [OmniController](apps/omni_controller.hpp) | 管理转向请求、抢占、回执、超时及冷却 |
+| [Receiver](apps/omni_serial.hpp) | 独立读取串口，提供曝光时刻的姿态和回传有效性 |
 
 ## 2 数据流
+
+### 单相机自瞄
 
 ```
 Camera ──Frame{img, timestamp}──► Detector ──Armor──► Solver ──► Tracker ──Target──► Aimer ──Command──► Gimbal
@@ -36,6 +49,19 @@ Camera ──Frame{img, timestamp}──► Detector ──Armor──► Solver
 - 项目中的**世界系**以小 yaw 零位为基准，随大 yaw 转动。正常跟踪时大 yaw 固定，小 yaw 到达限位后才由大 yaw 接管。
 - `Gimbal::attitude_at` 按曝光中点插值小 yaw 和 pitch，主循环通过 `Solver::set_attitude` 传入弧度值。
 - 只有 `apps/auto_aim` 与 `test/auto_aim/auto_aim_test` 下发指令；其余测试与标定工具只读
+
+### 双相机全向感知
+
+```text
+海康 → Detector ┬→ 有框立即抢占 ───────────┐
+                └→ Solver → Tracker 状态 ──┤
+D435 → Detector → 后视连续命中 ────────────┴→ Monitor → OmniController → 窗口 / 终端 / PlotJuggler
+```
+
+1. **前方优先**。海康有框或 Tracker 处于 Detecting、Tracking、TempLost 时，禁止发起后方任务。海康帧过期也不能当作前方为空。
+2. **后方触发**。海康无框且 Lost 后，D435 默认连续 3 帧检出才创建一个 180° 转向任务。转向期间两路都无框仍保留任务，后方重检不会重复启动。
+3. **中途抢占**。等待开始或正在转向时，海康检测到任意有效目标就请求取消，不等 PnP 成功或 Tracker 建轨。即使下一帧目标消失，也不会恢复被取消的任务。
+4. **任务结束**。完成或确认停止后清空后视计数，冷却结束后从新曝光的帧重新确认。超时或任务中前视断流会进入异常状态，恢复需要新鲜前视帧和停止确认。
 
 ## 3 详细信息
 
@@ -105,15 +131,44 @@ trtexec --onnx=assets/yolo/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx \
 ./build/calibration/timestamp_check configs/auto_aim.yaml  # 时间戳链路自检
 ```
 
+#### 双相机全向感知上机测试
+
+[omni_aim](apps/omni_aim.cpp) 用真实海康、D435 和只读串口。海康持续检测、解算和跟踪，D435 只检测。程序只在内存中模拟转向任务和回执，**不会驱动云台转动或发送串口指令**。请先核对 `configs/auto_aim.yaml` 中的敌方颜色和 `com_port`，关闭占用相机或串口的其他程序。串口过期时保留检测优先级，暂停姿态解算。显式留空端口时按零姿态解算。
+
+```bash
+cmake --build build --target omni_aim -j 4
+./build/apps/omni_aim configs/auto_aim.yaml --manual
+# Jetson 无窗口，输入下表中的小写字母后按回车
+./build/apps/omni_aim configs/auto_aim.yaml --manual --headless
+```
+
+任选一条运行。窗口模式直接按键，手动模式用 `q` 退出，所有模式支持 Ctrl+C。去掉 `--manual` 可自动模拟开始、完成和停止回执，默认开始后 1500 ms 模拟完成。两个模式都使用真实相机画面。界面的 180° 是计划角度，无法从小 yaw 回传判断大 yaw 的实际转角。
+
+| 操作 | 应观察到的结果 |
+|---|---|
+| 海康和 D435 同时看到目标 | 显示 FRONT PRIORITY，任务编号不增加 |
+| 前方清空并等到 Lost，后方连续检出 3 帧 | IDLE → REQUESTED，编号加一。此时让海康检出也能抢占 |
+| 按 `a` 模拟开始，移走后方目标 | TURNING 保持，两路都空或后方重检都不会重置任务 |
+| 让海康看到任意有效目标 | 立即进入 CANCELLING，interrupts 加一，即使随后丢框也不恢复旧任务 |
+| 按 `s` 确认停止 | 回到 IDLE，冷却期间海康仍优先。冷却结束后需要新的后方连续确认 |
+| 另起任务并按 `a`，前方保持空，按 `d` 模拟完成 | 完成数加一，不再继续原任务 |
+| 任务期间超时或海康帧过期 | FAULT，前视恢复新鲜后按 `s` 确认停止才能恢复 |
+
+`omni_view` 控制帧龄和确认条件。`omni_control` 中请求、转动、取消超时默认分别为 300、3000、300 ms，手动模式各阶段改用 `manual_timeout_ms`（默认 10 秒），冷却默认 1 秒。自动模式在前视恢复后模拟停止确认。后方连续有框不保证是同一目标，海康单帧误检也可能抢占。
+
+PlotJuggler 在本机 UDP 9870 读取 JSON。对照 `front/armors`、`front/pose_valid`、`rear/hits`、`omni/front_priority` 与 `omni/turn_state`（0 空闲、1 请求、2 转动、3 取消、4 异常）。`omni/task_id` 标识最近一次任务，`omni/turn_elapsed_ms` 从请求起计时，`omni/cooldown_ms` 为剩余冷却时间。累计计数见 `omni/turn_requests`、`omni/front_interrupts`、`omni/turn_completed`、`omni/turn_timeouts`。
+
+#### 离线回归
+
 离线几何回归无需接相机或串口。合成灯条的颜色、传统检测参数和回退条件从 `configs/geometry_test.yaml` 读取。解算和跟踪读取 `configs/auto_aim.yaml`，其中的 `detector: model` 不会触发模型加载。测试覆盖灰度精修与整板回退、板面俯仰和自转、云台姿态变化、角点噪声、退化输入、协方差和跟踪增益。
 
 ```bash
 cmake -S . -B build -DBUILD_TESTING=ON
-cmake --build build --target geometry_test tracker_regression_test tracker_motion_test yaw_frame_test -j 4
-ctest --test-dir build -V -R '^(geometry|tracker_regression|tracker_motion|tracker_models|yaw_frame)$'
+cmake --build build -j 4
+ctest --test-dir build --output-on-failure
 ```
 
-四个可执行文件对应五项 CTest 测试。`tracker_motion` 和 `tracker_models` 共用 [tracker_motion_test](test/tracker/tracker_motion_test.cpp)。
+七个可执行文件对应八项 CTest 测试。[全向感知回归](test/omni/) 包括双路合成帧、伪终端串口和转向任务时序，可用 `ctest --test-dir build -R "^omni_" --output-on-failure` 单独运行。`tracker_motion` 和 `tracker_models` 共用 [tracker_motion_test](test/tracker/tracker_motion_test.cpp)。
 
 - [`yaw_frame`](test/geometry/yaw_frame_test.cpp) 回放小 yaw 到达左右限位、大 yaw 接管和停止后的恢复。假设两轴同轴，3 m 单板固定在场地中。以接管为 0 ms，大 yaw 以 0.25 rad/s 转动 960 ms。分别模拟小 yaw 停在限位和等速反向回摆，两种动作均为开环假设。约 ±30° 的限位只用于 [测试配置](configs/geometry_test.yaml)，实机触发角和联动方式待确认。`yaw error` 表示当前指令与预计云台到位时刻静止板方向的角差。另用纯平移、单独自转、与参考系同向等速转动及反向转动检查 `omega`。单独运行可用 `ctest --test-dir build -V -R '^yaw_frame$'`。
 - `geometry` 还用双板投影验证从 Solver 到 Tracker 的协方差传递，图像间隔为 5～8 ms。另在 3/5/6 m 下各回放 1000 帧带噪角点，比较同一关联策略启用和禁用备选解时的丢失帧数，统计 yaw 误差 P99。
@@ -169,13 +224,16 @@ ctest --test-dir build -V -R '^tracker_models$'
 ### 3.4 文件结构
 
 ```
-apps/          总链路
+apps/          单相机总链路、双相机只读上机验证
 assets/        ONNX 模型（引擎按机器生成，不入库）
 calibration/   标定工具与静止单板噪声估计
 configs/       auto_aim.yaml 总配置、geometry_test.yaml 离线回归夹具、calibration.yaml 棋盘格几何
 include/       模块头与共享类型头
 src/           模块实现及内部算法，按模块编译
-test/          八个观察窗与离线几何、跟踪回归，含 motion_models.cmake 对照脚本
+test/          按功能分组，保留原构建目标名和可执行文件路径
+  camera/ detector/ solver/ tracker/ aimer/ auto_aim/    各模块上机工具，tracker/ 也含运动模型回归
+  geometry/    几何与双 yaw 离线回放
+  omni/        全向感知回归，上机入口在 apps/omni_aim.cpp
 third_party/   海康 MVS SDK、RealSense SDK
 vision-engineering-lessons.md  本地个人工程笔记，由 .gitignore 排除
 ```
@@ -206,7 +264,7 @@ vision-engineering-lessons.md  本地个人工程笔记，由 .gitignore 排除
 - **瞄准**：两段式预瞄给初值，重力 $\frac{1}{2}gt^2$ 抬高瞄准点后按抬高后的弹道距离迭代 `flight` 至自洽（等价于倾斜弹道用仰角算水平速度），预瞄时刻取 `flight + latency_ms`（曝光中点到云台到位含处理、串口、云台响应）；先用当前正面的板估算飞行时间，再按预计弹着时刻选板；`air_drag_k` 非 0 时用 $t=(e^{kd}-1)/(kv_0)$；`yaw_vel` / `pitch_vel` 与 `yaw_acc` / `pitch_acc` 对预瞄模型 5ms 中心差分（不用帧间差分，换板会出假尖峰）
 - **开火门**只在 `Tracking` 且角误差小于 90° 时允许计时。距离在配置范围内、弹着面偏差小于 `fire_miss_mm` 并连续满足 `fire_delay_ms` 才置 `shoot`。未确认、纯预测、丢失或对准条件中断都会立即停火并清零。相邻曝光中点间隔超过 `fire_max_frame_gap_ms`（默认 10 ms）时，即使仍在跟踪同一目标，也从恢复后第一帧有效对准重新计时。无目标时按 `lost_hold_ms` 和 `return_deg_per_s` 停留、归零。
 - **通信**：收发定长帧 28/29 字节、帧头 `'DX'`、小端、CRC16（0x8408 / 0xFFFF）；非阻塞读写，`com_port` 留空即离线模式；详见 3.8
-- **可观测性**：八个测试工具按流水线切分；`solver_test` / `tracker_test` / `auto_aim_test` 看估计量，`camera_test` / `camera2_test` / `detector_test` / `detector2_test` 看原始结果，`aimer_test` 看开火门；配色统一收在 `viz.hpp`（只服务 `test/`），`calibration/` 就地画提示；PlotJuggler 键表见 3.9
+- **可观测性**：八个测试工具按流水线切分；`solver_test` / `tracker_test` / `auto_aim_test` 看估计量，`camera_test` / `camera2_test` / `detector_test` / `detector2_test` 看原始结果，`aimer_test` 看开火门；配色统一收在 `viz.hpp`（测试工具和双相机观察窗共用），`calibration/` 就地画提示；PlotJuggler 键表见 3.9
 - **当前边界**：取流 → 检测 → 解算 → 跟踪 → 弹道 → 开火门 → 串口收发已闭环；`yaw_acc` / `pitch_acc` 二阶前馈已接；其余待标定项见文末
 
 ### 3.6 相机模块
@@ -257,6 +315,7 @@ vision-engineering-lessons.md  本地个人工程笔记，由 .gitignore 排除
 - 读非阻塞排空取最新帧；写非阻塞，电控收不下就丢，靠帧头 + CRC 重对齐；析构前 `tcdrain` 保证最后的 mode 0 发出
 - 带宽 200Hz × 28B = 5.6kB/s（115200 单向上限 11.5kB/s），物理上限约 410Hz
 - 小 yaw 零位随大 yaw 转动，回传帧没有独立的大 yaw 角度或角速度。
+- `omni_aim` 只读取 28B 回传帧。现有协议没有大 yaw 转向任务编号、取消和完成回执。界面中的任务编号由视觉端生成，小 yaw 回零不能作为转向完成的依据。
 - 视觉内部统一使用右手系，x 向右、y 向下、z 向前。yaw 向右为正，pitch 向上为正。只有 [gimbal.cpp](src/gimbal.cpp) 在串口边界适配电控符号，接收时对 yaw 和 yaw_vel 取反，发送时对 yaw、yaw_vel 和 yaw_acc 取反，pitch 及其导数直传。PlotJuggler 的 `tx/` 记录转换前的视觉值。
 - 前馈四项（`yaw_vel` / `pitch_vel` / `yaw_acc` / `pitch_acc`）由 `Aimer` 算出，丢失目标时全部清零；`com_port` 留空即离线模式（read 不更新姿态、send 丢弃）
 
@@ -279,9 +338,27 @@ vision-engineering-lessons.md  本地个人工程笔记，由 .gitignore 排除
 
 `predict/theta_deg` 的单位为 °，`predict/omega_deg` 的单位为 °/s，`quality/omega_sigma_rad_s` 的单位为 rad/s。`gimbal/yaw_vel_deg` 记录小 yaw 轴角速度，`tx/yaw_vel_deg` 记录指令前馈角速度，两者的单位均为 °/s。`solver/` 和 `target/` 对应第一块成功解算的板的单帧首选解，跟踪器实际更新时可能选用备选解。`solver/solved` 表示本帧有解算结果，`quality/observed` 表示跟踪器接收了有效观测。短时漏检时仍可能有 `predict/` 数据。
 
+**双相机曲线**由 `omni_aim` 推送到同一 UDP 端口。感知和转向分别记录，例如后视目标消失时，`omni/rear_candidate` 可降为 0，同时 `omni/turn_state` 仍为 2。
+
+| 键 | 含义 |
+|---|---|
+| `front/state` | -1 前视过期，0 Lost，1 Detecting，2 Tracking，3 TempLost |
+| `omni/state` | 0 前视不可用，1 前视优先，2 后视不可用，3 无目标，4 后视确认中，5 后视候选 |
+| `omni/turn_state` | 0 空闲，1 等待开始，2 转向中，3 等待停止，4 异常 |
+| `omni/turn_angle_deg` | 任务配置角度，实际大 yaw 角度尚无反馈 |
+| `omni/front_interrupts` | 海康触发取消的累计次数，可用来检查单帧抢占 |
+
 ### 3.10 配置
 
-`configs/auto_aim.yaml` 是唯一一份相机参数，也是生产总配置；`configs/geometry_test.yaml` 只放离线灯条回归的合成参数（与生产调参隔离）；`configs/calibration.yaml` 只放棋盘格几何。相机 2（D435）段只有 `d435_exposure_ms`（0 自动 / >0 手动 ms）。检测段 `detector` 选前后端，`model_path` 指引擎、`score_threshold` 是置信度下限；`detector: classic` 时灯条参数生效。
+`configs/auto_aim.yaml` 是唯一一份相机参数，也是生产总配置；`configs/geometry_test.yaml` 包含离线灯条参数和双 yaw 回放条件；`configs/calibration.yaml` 只放棋盘格几何。相机 2（D435）段只有 `d435_exposure_ms`（0 自动 / >0 手动 ms）。检测段 `detector` 选前后端，`model_path` 指引擎、`score_threshold` 是置信度下限；`detector: classic` 时灯条参数生效。
+
+运行 `omni_aim` 时还需保留 [总配置](configs/auto_aim.yaml) 中的两组参数。自动和手动模式共用这份配置，时间单位为 ms。
+
+| 配置段 | 参数和默认值 |
+|---|---|
+| `omni_view` | 帧龄上限 `max_age_ms=100`，后视确认间隔上限 `rear_max_gap_ms=50`，连续帧数 `rear_confirm_frames=3`，串口时效 `serial_max_age_ms=50` |
+| `omni_control` | `turn_angle_deg=180`，`request_timeout_ms=300`，`turn_timeout_ms=3000`，`cancel_timeout_ms=300`，`cooldown_ms=1000` |
+| `omni_control` 模拟回执 | 自动模式 `simulated_turn_ms=1500`，须小于转向超时。手动模式每阶段使用 `manual_timeout_ms=10000` |
 
 从旧配置升级时需同步 [总配置](configs/auto_aim.yaml) 的跟踪段和 `fire_max_frame_gap_ms`。将原来的 `track_measure_noise` 分别填入 `track_lateral_noise` 和 `track_depth_noise` 可以保持原有位置方差。`track_process_noise` 为 CV 的加速度谱密度，单位 m²/s³。`track_jerk_noise` 为 CA 的加加速度谱密度，单位 m²/s⁵。配置会在构造时校验，包括未启用模型的字段。实拍验证时可先用只读的 `tracker_test` 查看两条圆周和状态变化。
 
@@ -293,6 +370,7 @@ vision-engineering-lessons.md  本地个人工程笔记，由 .gitignore 排除
 
 ## 4 未来优化方向
 
+- 全向感知需与电控约定转向请求、取消、任务编号和完成反馈，再上机验证真实转动期间的海康抢占及控制权交接。
 - 现场标定：`latency_ms`（当前 12.0 是估值）、`fire_miss_mm` / `fire_delay_ms`、`solver_corner_sigma_px` / `solver_max_error_px`（当前 0.5 / 5.0，需实拍确认）、`track_lateral_noise` / `track_depth_noise` / `track_yaw_noise`、`air_drag_k`（当前 0）
 - 整机建模：用实拍数据验证双半径、高度差的收敛时间和关联门限。当前假设四块板沿圆周 90° 均布，对向板等高、等半径
 - 自启动：还没有自启脚本与 `.desktop` 配置（可参考 sp_vision_25 的 `autostart.sh` + `screen` 方案）
