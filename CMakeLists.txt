@@ -70,38 +70,38 @@ target_link_libraries(detector PRIVATE yolo)
 add_library(plotter STATIC src/plotter.cpp)
 target_include_directories(plotter PUBLIC ${CMAKE_SOURCE_DIR}/include)
 
-add_executable(camera_test test/camera_test.cpp)
+add_executable(camera_test test/camera/camera_test.cpp)
 target_link_libraries(camera_test PRIVATE camera)
 set_target_properties(camera_test PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARCH}")
 
-add_executable(camera2_test test/camera2_test.cpp)
+add_executable(camera2_test test/camera/camera2_test.cpp)
 target_link_libraries(camera2_test PRIVATE camera2)
 set_target_properties(camera2_test PROPERTIES BUILD_RPATH "${REALSENSE_SDK}/lib/${SDK_ARCH}")
 
-add_executable(detector_test test/detector_test.cpp)
+add_executable(detector_test test/detector/detector_test.cpp)
 target_link_libraries(detector_test PRIVATE camera detector)
 set_target_properties(detector_test PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARCH}")
 
-add_executable(detector2_test test/detector2_test.cpp)
+add_executable(detector2_test test/detector/detector2_test.cpp)
 target_link_libraries(detector2_test PRIVATE camera2 detector)
 set_target_properties(detector2_test PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARCH}")
 
-add_executable(solver_test test/solver_test.cpp)
+add_executable(solver_test test/solver/solver_test.cpp)
 target_link_libraries(solver_test PRIVATE camera detector solver gimbal)
 set_target_properties(solver_test PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARCH}")
 
 # 真机跟踪可视化
-add_executable(tracker_test test/tracker_test.cpp)
+add_executable(tracker_test test/tracker/tracker_test.cpp)
 target_link_libraries(tracker_test PRIVATE camera detector solver tracker aimer gimbal)
 set_target_properties(tracker_test PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARCH}")
 
-add_executable(auto_aim_test test/auto_aim_test.cpp)
+add_executable(auto_aim_test test/auto_aim/auto_aim_test.cpp)
 target_link_libraries(auto_aim_test PRIVATE camera detector solver tracker aimer gimbal
                                                    plotter)
 set_target_properties(auto_aim_test PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARCH}")
 
 # 开火门真机工具：miss / aim_ms / shoot 上屏，只读不发指令
-add_executable(aimer_test test/aimer_test.cpp)
+add_executable(aimer_test test/aimer/aimer_test.cpp)
 target_link_libraries(aimer_test PRIVATE camera detector solver tracker aimer gimbal plotter)
 set_target_properties(aimer_test PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARCH}")
 
@@ -111,33 +111,33 @@ add_subdirectory(apps)
 # 离线回归，不需要相机与串口
 include(CTest)
 if(BUILD_TESTING)
-  add_executable(omni_view_test test/omni_view_test.cpp)
+  add_executable(omni_view_test test/omni/omni_view_test.cpp)
   target_link_libraries(omni_view_test PRIVATE detector yaml-cpp)
   add_test(NAME omni_view COMMAND omni_view_test
     ${CMAKE_SOURCE_DIR}/configs/auto_aim.yaml ${CMAKE_SOURCE_DIR}/configs/geometry_test.yaml)
 
-  add_executable(omni_serial_test test/omni_serial_test.cpp)
+  add_executable(omni_serial_test test/omni/omni_serial_test.cpp)
   target_link_libraries(omni_serial_test PRIVATE gimbal yaml-cpp Threads::Threads)
   add_test(NAME omni_serial COMMAND omni_serial_test ${CMAKE_SOURCE_DIR}/configs/auto_aim.yaml)
 
-  add_executable(yaw_frame_test test/yaw_frame_test.cpp)
+  add_executable(yaw_frame_test test/geometry/yaw_frame_test.cpp)
   target_link_libraries(yaw_frame_test PRIVATE solver tracker aimer yaml-cpp)
   add_test(NAME yaw_frame COMMAND yaw_frame_test
     ${CMAKE_SOURCE_DIR}/configs/auto_aim.yaml ${CMAKE_SOURCE_DIR}/configs/geometry_test.yaml)
 
-  add_executable(tracker_regression_test test/tracker_regression_test.cpp)
+  add_executable(tracker_regression_test test/tracker/tracker_regression_test.cpp)
   target_link_libraries(tracker_regression_test PRIVATE tracker aimer yaml-cpp)
   add_test(NAME tracker_regression COMMAND tracker_regression_test ${CMAKE_SOURCE_DIR}/configs/auto_aim.yaml)
 
-  add_executable(tracker_motion_test test/tracker_motion_test.cpp)
+  add_executable(tracker_motion_test test/tracker/tracker_motion_test.cpp)
   target_link_libraries(tracker_motion_test PRIVATE tracker)
   add_test(NAME tracker_motion COMMAND tracker_motion_test ${CMAKE_SOURCE_DIR}/configs/auto_aim.yaml)
 
   add_test(NAME tracker_models COMMAND ${CMAKE_COMMAND}
     -DCONFIG=${CMAKE_SOURCE_DIR}/configs/auto_aim.yaml -DTEST=$<TARGET_FILE:tracker_motion_test>
-    -P ${CMAKE_SOURCE_DIR}/test/motion_models.cmake)
+    -P ${CMAKE_SOURCE_DIR}/test/tracker/motion_models.cmake)
 
-  add_executable(geometry_test test/geometry_test.cpp)
+  add_executable(geometry_test test/geometry/geometry_test.cpp)
   target_link_libraries(geometry_test PRIVATE detector solver tracker yaml-cpp)
   add_test(NAME geometry COMMAND geometry_test
     ${CMAKE_SOURCE_DIR}/configs/auto_aim.yaml ${CMAKE_SOURCE_DIR}/configs/geometry_test.yaml)

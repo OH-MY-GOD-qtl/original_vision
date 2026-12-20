@@ -35,7 +35,7 @@ Camera ──Frame{img, timestamp}──► Detector ──Armor──► Solver
 - `Detector` 按 `detector` 配置把帧转发给 `Yolo` 或走色差法，出口都是 `std::vector<Armor>`
 - 项目中的**世界系**以小 yaw 零位为基准，随大 yaw 转动。正常跟踪时大 yaw 固定，小 yaw 到达限位后才由大 yaw 接管。
 - `Gimbal::attitude_at` 按曝光中点插值小 yaw 和 pitch，主循环通过 `Solver::set_attitude` 传入弧度值。
-- 只有 `apps/auto_aim` 与 `test/auto_aim_test` 下发指令；其余测试与标定工具只读
+- 只有 `apps/auto_aim` 与 `test/auto_aim/auto_aim_test` 下发指令；其余测试与标定工具只读
 
 ## 3 详细信息
 
@@ -113,13 +113,13 @@ cmake --build build --target geometry_test tracker_regression_test tracker_motio
 ctest --test-dir build -V -R '^(geometry|tracker_regression|tracker_motion|tracker_models|yaw_frame)$'
 ```
 
-四个可执行文件对应五项 CTest 测试。`tracker_motion` 和 `tracker_models` 共用 [tracker_motion_test](test/tracker_motion_test.cpp)。
+四个可执行文件对应五项 CTest 测试。`tracker_motion` 和 `tracker_models` 共用 [tracker_motion_test](test/tracker/tracker_motion_test.cpp)。
 
-- [`yaw_frame`](test/yaw_frame_test.cpp) 回放小 yaw 到达左右限位、大 yaw 接管和停止后的恢复。假设两轴同轴，3 m 单板固定在场地中。以接管为 0 ms，大 yaw 以 0.25 rad/s 转动 960 ms。分别模拟小 yaw 停在限位和等速反向回摆，两种动作均为开环假设。约 ±30° 的限位只用于 [测试配置](configs/geometry_test.yaml)，实机触发角和联动方式待确认。`yaw error` 表示当前指令与预计云台到位时刻静止板方向的角差。另用纯平移、单独自转、与参考系同向等速转动及反向转动检查 `omega`。单独运行可用 `ctest --test-dir build -V -R '^yaw_frame$'`。
+- [`yaw_frame`](test/geometry/yaw_frame_test.cpp) 回放小 yaw 到达左右限位、大 yaw 接管和停止后的恢复。假设两轴同轴，3 m 单板固定在场地中。以接管为 0 ms，大 yaw 以 0.25 rad/s 转动 960 ms。分别模拟小 yaw 停在限位和等速反向回摆，两种动作均为开环假设。约 ±30° 的限位只用于 [测试配置](configs/geometry_test.yaml)，实机触发角和联动方式待确认。`yaw error` 表示当前指令与预计云台到位时刻静止板方向的角差。另用纯平移、单独自转、与参考系同向等速转动及反向转动检查 `omega`。单独运行可用 `ctest --test-dir build -V -R '^yaw_frame$'`。
 - `geometry` 还用双板投影验证从 Solver 到 Tracker 的协方差传递，图像间隔为 5～8 ms。另在 3/5/6 m 下各回放 1000 帧带噪角点，比较同一关联策略启用和禁用备选解时的丢失帧数，统计 yaw 误差 P99。
 - `tracker_regression` 检查固定编号、正负高差、双半径收敛、跨 ±π、同帧重复框、错误观测、断帧、重新确认和开火计时。全程只在内存中检查 Command。
 - `tracker_motion` 回放静止、匀速、匀加速、急停、等半径旋转、高低板旋转和边走边转七条合成轨迹。每条 1000 帧、间隔 6 ms，跳过前 250 帧后统计圆心位置、速度、150 ms 圆心外推的均方根误差以及急停后的最大水平偏差。另外独立计算四块板逐板误差的均方根、前 250 帧启动误差、首次连续 20 帧已确认且四板误差均低于 30 mm 的时刻、已接收观测的 NIS P95。另测同兵种交叉与随机时间间隔。测试阈值对应仓库默认参数，调整配置后需重新评估。
-- `tracker_models` 由 [CMakeLists.txt](CMakeLists.txt) 注册，使用 [test/motion_models.cmake](test/motion_models.cmake) 依次运行 `cv`、`adaptive`、`ca` 和 `imm`。它还检查噪声倍率、模型概率、加速度估计和超时重建。
+- `tracker_models` 由 [CMakeLists.txt](CMakeLists.txt) 注册，使用 [test/tracker/motion_models.cmake](test/tracker/motion_models.cmake) 依次运行 `cv`、`adaptive`、`ca` 和 `imm`。它还检查噪声倍率、模型概率、加速度估计和超时重建。
 
 #### 单独运行四模型对照
 
@@ -127,7 +127,7 @@ ctest --test-dir build -V -R '^(geometry|tracker_regression|tracker_motion|track
 ctest --test-dir build -V -R '^tracker_models$'
 ```
 
-**保留 `test/motion_models.cmake`**。它是受版本控制的测试脚本，生产程序不加载它。每次测试都从 [生产配置](configs/auto_aim.yaml) 读取参数，只替换 `track_motion_model`，将四份副本写入当前构建目录。默认构建目录下的 `motion_cv.yaml`、`motion_adaptive.yaml`、`motion_ca.yaml` 和 `motion_imm.yaml` 可在测试结束后删除，下次运行会自动重建。脚本不会回写生产配置。
+**保留 `test/tracker/motion_models.cmake`**。它是受版本控制的测试脚本，生产程序不加载它。每次测试都从 [生产配置](configs/auto_aim.yaml) 读取参数，只替换 `track_motion_model`，将四份副本写入当前构建目录。默认构建目录下的 `motion_cv.yaml`、`motion_adaptive.yaml`、`motion_ca.yaml` 和 `motion_imm.yaml` 可在测试结束后删除，下次运行会自动重建。脚本不会回写生产配置。
 
 下表为默认参数下逐板 150 ms 外推的均方根误差，单位 mm。前三列使用相同的固定扰动。最后一列为无噪声、水平加速度 0.8 m/s²、角加速度 2 rad/s² 的独立样例，按当帧可见板统计。
 

@@ -4,7 +4,7 @@
 
 #include <opencv2/imgproc.hpp>
 
-#include "../apps/omni_view.hpp"
+#include "../../apps/omni_view.hpp"
 #include "detector.hpp"
 
 namespace

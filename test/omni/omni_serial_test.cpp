@@ -7,7 +7,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 
-#include "../apps/omni_serial.hpp"
+#include "../../apps/omni_serial.hpp"
 
 namespace
 {
