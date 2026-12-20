@@ -98,11 +98,11 @@ speed_t baud_speed(int baud)
 namespace vision
 {
 
-Gimbal::Gimbal(const std::string &config_path)
+Gimbal::Gimbal(const std::string &config_path, SerialMode mode)
 {
     const YAML::Node yaml = YAML::LoadFile(config_path); // 缺少配置项或类型错误会抛异常
     bullet_speed_ = yaml["bullet_speed"].as<double>();
-    const std::string port = yaml["com_port"].as<std::string>();
+    const std::string port = mode == SerialMode::Offline ? "" : yaml["com_port"].as<std::string>();
     if (port.empty())
         return; // 留空则不接串口，姿态固定为 0，纯离线调试
 

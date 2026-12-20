@@ -10,16 +10,23 @@
 namespace vision
 {
 
+enum class SerialMode
+{
+    Default, // 按 com_port 配置决定是否打开
+    Offline  // 忽略串口路径，保留配置弹速
+};
+
 // 云台：指令 ↔ 下位机串口，只管通信，不管弹道
 class Gimbal
 {
   public:
-    explicit Gimbal(const std::string &config_path);
+    explicit Gimbal(const std::string &config_path, SerialMode mode = SerialMode::Default);
     ~Gimbal();
 
     Gimbal(const Gimbal &) = delete; // 句柄独占，不许拷贝
     Gimbal &operator=(const Gimbal &) = delete;
 
+    bool opened() const { return fd_ >= 0; }
     void read(); // 非阻塞读完串口，状态取最新一帧
     void send(const Command &command);
 
