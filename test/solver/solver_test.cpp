@@ -12,7 +12,7 @@
 #include "angle.hpp"
 #include "camera.hpp"
 #include "detector.hpp"
-#include "../../apps/bench_serial.hpp"
+#include "../gimbal/serial_args.hpp"
 #include "solver.hpp"
 #include "viz.hpp"
 
@@ -127,7 +127,7 @@ int main(int argc, char *argv[])
     vision::Camera camera(config_path);
     vision::Detector detector(config_path);
     vision::Solver solver(config_path);
-    bench::TestGimbal gimbal(config_path, *serial_mode);
+    vision::Gimbal gimbal(config_path, *serial_mode);
 
     vision::Frame frame;
     cv::namedWindow("solver_test", cv::WINDOW_NORMAL);
@@ -137,7 +137,8 @@ int main(int argc, char *argv[])
     while (true)
     {
         camera.read(frame);
-        const auto attitude = gimbal.sample(frame.timestamp);
+        gimbal.read();
+        const auto attitude = gimbal.attitude_at(frame.timestamp);
         solver.set_attitude(attitude.yaw, attitude.pitch);
 
         auto armors = detector.detect(frame.img);

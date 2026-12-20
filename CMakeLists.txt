@@ -87,22 +87,22 @@ target_link_libraries(detector2_test PRIVATE camera2 detector)
 set_target_properties(detector2_test PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARCH}")
 
 add_executable(solver_test test/solver/solver_test.cpp)
-target_link_libraries(solver_test PRIVATE camera detector solver gimbal yaml-cpp)
+target_link_libraries(solver_test PRIVATE camera detector solver gimbal)
 set_target_properties(solver_test PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARCH}")
 
 # 真机跟踪可视化
 add_executable(tracker_test test/tracker/tracker_test.cpp)
-target_link_libraries(tracker_test PRIVATE camera detector solver tracker aimer gimbal yaml-cpp)
+target_link_libraries(tracker_test PRIVATE camera detector solver tracker aimer gimbal)
 set_target_properties(tracker_test PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARCH}")
 
 add_executable(auto_aim_test test/auto_aim/auto_aim_test.cpp)
 target_link_libraries(auto_aim_test PRIVATE camera detector solver tracker aimer gimbal
-                                                   plotter yaml-cpp)
+                                                   plotter)
 set_target_properties(auto_aim_test PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARCH}")
 
 # 开火门真机工具：miss / aim_ms / shoot 上屏，仅下发跟随指令
 add_executable(aimer_test test/aimer/aimer_test.cpp)
-target_link_libraries(aimer_test PRIVATE camera detector solver tracker aimer gimbal plotter yaml-cpp)
+target_link_libraries(aimer_test PRIVATE camera detector solver tracker aimer gimbal plotter)
 set_target_properties(aimer_test PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARCH}")
 
 add_subdirectory(calibration)

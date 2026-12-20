@@ -16,7 +16,7 @@
 #include "angle.hpp"
 #include "camera.hpp"
 #include "detector.hpp"
-#include "../../apps/bench_serial.hpp"
+#include "../gimbal/serial_args.hpp"
 #include "plotter.hpp"
 #include "solver.hpp"
 #include "tracker.hpp"
@@ -51,7 +51,7 @@ int main(int argc, char *argv[])
     vision::Solver solver(config_path);
     vision::Tracker tracker(config_path);
     vision::Aimer aimer(config_path);
-    bench::TestGimbal gimbal(config_path, *serial_mode);
+    vision::Gimbal gimbal(config_path, *serial_mode);
 
     vision::Plotter plotter;
 
@@ -64,7 +64,8 @@ int main(int argc, char *argv[])
     while (true)
     {
         camera.read(frame);
-        const auto attitude = gimbal.sample(frame.timestamp);
+        gimbal.read();
+        const auto attitude = gimbal.attitude_at(frame.timestamp);
         solver.set_attitude(attitude.yaw, attitude.pitch);
 
         auto armors = detector.detect(frame.img);
