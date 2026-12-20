@@ -5,7 +5,7 @@
 | 入口 | 用途 | 串口行为 |
 |---|---|---|
 | [auto_aim](apps/auto_aim.cpp) | 海康单相机自瞄，运行检测、解算、跟踪和瞄准闭环 | 接收姿态并下发控制指令 |
-| [omni_aim](apps/omni_aim.cpp) | [双相机全向感知上机测试](#双相机全向感知上机测试)，海康优先，D435 触发模拟转向 | **只读**，转向、取消和完成回执均在本机模拟 |
+| [omni_aim](apps/omni_aim.cpp) | [双相机全向感知上机测试](#双相机全向感知上机测试)，海康优先，D435 触发模拟转向 | 默认只读串口，回执在本机模拟 |
 
 代码在两台机器上通用：开发机是 Windows + WSL（CUDA 13 / TensorRT 11），部署机是 Jetson Orin（JetPack，CUDA 12.6 / TensorRT 10.3 / aarch64），两边只差 `trtexec` 的路径和引擎要各自重建。
 
@@ -48,7 +48,7 @@ Camera ──Frame{img, timestamp}──► Detector ──Armor──► Solver
 - `Detector` 按 `detector` 配置把帧转发给 `Yolo` 或走色差法，出口都是 `std::vector<Armor>`
 - 项目中的**世界系**以小 yaw 零位为基准，随大 yaw 转动。正常跟踪时大 yaw 固定，小 yaw 到达限位后才由大 yaw 接管。
 - `Gimbal::attitude_at` 按曝光中点插值小 yaw 和 pitch，主循环通过 `Solver::set_attitude` 传入弧度值。
-- 只有 `apps/auto_aim` 与 `test/auto_aim/auto_aim_test` 下发指令；其余测试与标定工具只读
+- `apps/auto_aim` 始终收发。`tracker_test`、`aimer_test` 和 `auto_aim_test` 默认收发，加 `--offline` 后完全跳过串口。
 
 ### 双相机全向感知
 
@@ -116,33 +116,45 @@ trtexec --onnx=assets/yolo/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx \
 ./build/apps/auto_aim configs/auto_aim.yaml   # 总链路，下发 mode 0/1/2
 ```
 
-测试工具按流水线切在第 N 个模块，按 `q` 退出；除 `auto_aim_test` 外都只读不发，`auto_aim_test` 与 `apps/auto_aim` 一样下发 mode 0/1/2：
+**只接相机时，保留 YAML 的 `com_port: "/dev/ttyACM0"`，运行测试工具时加 `--offline` 即可。** 该选项只跳过串口，仍需连接对应的相机。正式程序 `apps/auto_aim` 不支持 `--offline`。
+
+```bash
+./build/tracker_test configs/auto_aim.yaml --offline
+```
+
+下表中的五个工具共用[串口参数和初始化逻辑](apps/bench_serial.hpp)。配置了 `com_port` 时，默认打开串口并读取回传，打开失败会报错。只有 `--offline` 跳过打开。若配置本身留空，则全局禁用串口。按 `q` 退出窗口。
+
+| 工具 | 默认 | `--offline` |
+|---|---|---|
+| `tracker_test`、`aimer_test` | 读取回传，下发 mode 0/1 | 不打开串口 |
+| `auto_aim_test` | 收发，收到首帧姿态后可发 mode 2 | 不打开串口 |
+| `solver_test`、`omni_aim` | 只读取回传 | 不打开串口 |
+
+**默认运行 `auto_aim_test` 可能下发开火指令。** 离线时以零姿态和 YAML 的 `bullet_speed` 计算，画面中的偏差无法反映云台实际对准情况。`aimer_test` 的 `fire/shoot` 显示开火门计算结果，实际下发的 `tx/mode` 最高为 1。
 
 ```bash
 ./build/camera_test configs/auto_aim.yaml    # 海康相机取流并显示
 ./build/camera2_test configs/auto_aim.yaml   # D435 彩色取流并显示
 ./build/detector_test configs/auto_aim.yaml  # 检测框叠加画面，打印 detect 耗时
 ./build/detector2_test configs/auto_aim.yaml # D435 + 检测框叠加画面，打印 detect 耗时
-./build/solver_test configs/auto_aim.yaml    # 只接相机，云台姿态固定为零
-./build/solver_test configs/auto_aim.yaml --gimbal  # 加读串口姿态，检查转动时的世界坐标
+./build/solver_test configs/auto_aim.yaml --offline  # 只接相机，云台姿态固定为零
+./build/solver_test configs/auto_aim.yaml            # 读取串口姿态，检查转动时的世界坐标
 ./build/tracker_test configs/auto_aim.yaml   # 绿框检测 / 深绿框滤波 / 红框击打位置
-./build/auto_aim_test configs/auto_aim.yaml  # 全链路画面，推 PlotJuggler，下发指令
+./build/auto_aim_test configs/auto_aim.yaml  # 默认收发，可下发 mode 2，推 PlotJuggler
 ./build/aimer_test configs/auto_aim.yaml     # 开火门：miss / aim_ms / shoot 上屏，推 PlotJuggler
 ./build/calibration/timestamp_check configs/auto_aim.yaml  # 时间戳链路自检
 ```
 
 #### 双相机全向感知上机测试
 
-[omni_aim](apps/omni_aim.cpp) 用真实海康、D435 和只读串口。海康持续检测、解算和跟踪，D435 只检测。程序只在内存中模拟转向任务和回执，**不会驱动云台转动或发送串口指令**。请先核对 `configs/auto_aim.yaml` 中的敌方颜色和 `com_port`，关闭占用相机或串口的其他程序。串口过期时保留检测优先级，暂停姿态解算。显式留空端口时按零姿态解算。
+[omni_aim](apps/omni_aim.cpp) 用真实海康、D435，默认打开串口并读取回传，加 `--offline` 跳过串口。海康持续检测、解算和跟踪，D435 只检测。程序只在内存中模拟转向任务和回执，**不会驱动云台转动或发送串口指令**。请先核对 `configs/auto_aim.yaml` 中的敌方颜色和 `com_port`，关闭占用相机或串口的其他程序。串口过期时保留检测优先级，暂停姿态解算。加 `--offline` 或端口留空时按零姿态解算。
 
 ```bash
 cmake --build build --target omni_aim -j 4
 ./build/apps/omni_aim configs/auto_aim.yaml --manual
-# Jetson 无窗口，输入下表中的小写字母后按回车
-./build/apps/omni_aim configs/auto_aim.yaml --manual --headless
 ```
 
-任选一条运行。窗口模式直接按键，手动模式用 `q` 退出，所有模式支持 Ctrl+C。去掉 `--manual` 可自动模拟开始、完成和停止回执，默认开始后 1500 ms 模拟完成。两个模式都使用真实相机画面。界面的 180° 是计划角度，无法从小 yaw 回传判断大 yaw 的实际转角。
+所有模式都显示双相机窗口，左侧为海康，右侧为 D435。在窗口中直接按键，按 `q`、Esc 或 Ctrl+C 退出。去掉 `--manual` 可自动模拟开始、完成和停止回执，默认开始后 1500 ms 模拟完成。两个模式都使用真实相机画面。界面的 180° 是计划角度，无法从小 yaw 回传判断大 yaw 的实际转角。
 
 | 操作 | 应观察到的结果 |
 |---|---|
@@ -289,9 +301,9 @@ vision-engineering-lessons.md  本地个人工程笔记，由 .gitignore 排除
 
 #### 角点与位置验证
 
-1. 固定一块已知位置的矩形板，分别在近处和远处运行 `solver_test`。绿框表示解算成功，橙框表示拒绝，洋红线表示板面朝外法线的投影。用 `refine_radius_px: 0` 关闭精修做对照。默认搜索半径 2 px，内外灰度差下限 `refine_min_contrast` 为 25。
+1. 固定一块已知位置的矩形板，分别在近处和远处运行 `./build/solver_test configs/auto_aim.yaml --offline`。绿框表示解算成功，橙框表示拒绝，洋红线表示板面朝外法线的投影。用 `refine_radius_px: 0` 关闭精修做对照。默认搜索半径 2 px，内外灰度差下限 `refine_min_contrast` 为 25。
 2. 对照实测板心，分别看坐标均值偏差、抖动和拒绝比例。终端的 `yaw` 和 `pitch` 是板心方向。`board_yaw`、`board_pitch` 和 `board_roll` 是板面姿态，单位为度。`repr` 是四个角点中最大的像素误差。`sigma_xyz` 与 `sigma_board_yaw` 是单帧估计的标准差。每累计 100 个只检测到一块板的帧，打印成功数和有效样本的 xyz、距离、方位及板面朝向均值与标准差。无检测和多板帧不计入分母。
-3. 接入串口后用 `--gimbal`，固定目标、底盘和大 yaw，只转小 yaw 和 pitch。比较各姿态下同一板心的局部世界坐标。再固定云台，绕板面法线转动板子，观察 `board_roll` 是否随之变化，板心和法线是否稳定。
+3. 接入串口后去掉 `--offline`，固定目标、底盘和大 yaw，只转小 yaw 和 pitch。比较各姿态下同一板心的局部世界坐标。再固定云台，绕板面法线转动板子，观察 `board_roll` 是否随之变化，板心和法线是否稳定。
 4. `armor_tilt_deg: 112` 对应标称法线仰角 22°。新增的 `solver_pitch_sigma_deg: 15` 控制选解时对标称角度的偏好，越大越弱。两者都不限制拟合范围。远距离、接近竖直或实际倾角偏离标称值较多时，单帧平面双解仍可能混淆。
 5. `solver_corner_sigma_px` 当前 0.5 px，是单个角点每个分量的标准差初值。`solver_max_error_px` 当前 5 px，比较拟合后最大角点残差。六自由度拟合可以把单点偏差分摊到四角，门限偏宽时可能接受位置明显错误的结果。实拍时同时对照板心真值和拒绝率。局部协方差无法覆盖标定偏差、错误选解或系统性端点偏移。
 
@@ -315,13 +327,13 @@ vision-engineering-lessons.md  本地个人工程笔记，由 .gitignore 排除
 - 读非阻塞排空取最新帧；写非阻塞，电控收不下就丢，靠帧头 + CRC 重对齐；析构前 `tcdrain` 保证最后的 mode 0 发出
 - 带宽 200Hz × 28B = 5.6kB/s（115200 单向上限 11.5kB/s），物理上限约 410Hz
 - 小 yaw 零位随大 yaw 转动，回传帧没有独立的大 yaw 角度或角速度。
-- `omni_aim` 只读取 28B 回传帧。现有协议没有大 yaw 转向任务编号、取消和完成回执。界面中的任务编号由视觉端生成，小 yaw 回零不能作为转向完成的依据。
+- `omni_aim` 默认只读取 28B 回传帧。现有协议没有大 yaw 转向任务编号、取消和完成回执。界面中的任务编号由视觉端生成，小 yaw 回零不能作为转向完成的依据。
 - 视觉内部统一使用右手系，x 向右、y 向下、z 向前。yaw 向右为正，pitch 向上为正。只有 [gimbal.cpp](src/gimbal.cpp) 在串口边界适配电控符号，接收时对 yaw 和 yaw_vel 取反，发送时对 yaw、yaw_vel 和 yaw_acc 取反，pitch 及其导数直传。PlotJuggler 的 `tx/` 记录转换前的视觉值。
 - 前馈四项（`yaw_vel` / `pitch_vel` / `yaw_acc` / `pitch_acc`）由 `Aimer` 算出，丢失目标时全部清零；`com_port` 留空即离线模式（read 不更新姿态、send 丢弃）
 
 ### 3.9 实时曲线
 
-`auto_aim_test` 用 UDP JSON 把全链路量推到 PlotJuggler（`Streaming → UDP Server`，端口 `9870`，格式 JSON），并且和 `apps/auto_aim` 一样下发指令；只看曲线就把 `com_port` 留空跑离线模式。键名按前缀分组：
+`auto_aim_test` 用 UDP JSON 把全链路量推到 PlotJuggler（`Streaming → UDP Server`，端口 `9870`，格式 JSON），默认读取回传并下发指令。只看曲线时加 `--offline`。键名按前缀分组：
 
 | 前缀 | 键 |
 |---|---|
@@ -342,6 +354,7 @@ vision-engineering-lessons.md  本地个人工程笔记，由 .gitignore 排除
 
 | 键 | 含义 |
 |---|---|
+| `gimbal/opened`、`gimbal/enabled` | 分别表示串口已打开、回传读取已启用。默认模式为 1、1，离线为 0、0。回传是否有效看 `gimbal/rx_valid` |
 | `front/state` | -1 前视过期，0 Lost，1 Detecting，2 Tracking，3 TempLost |
 | `omni/state` | 0 前视不可用，1 前视优先，2 后视不可用，3 无目标，4 后视确认中，5 后视候选 |
 | `omni/turn_state` | 0 空闲，1 等待开始，2 转向中，3 等待停止，4 异常 |
@@ -360,7 +373,7 @@ vision-engineering-lessons.md  本地个人工程笔记，由 .gitignore 排除
 | `omni_control` | `turn_angle_deg=180`，`request_timeout_ms=300`，`turn_timeout_ms=3000`，`cancel_timeout_ms=300`，`cooldown_ms=1000` |
 | `omni_control` 模拟回执 | 自动模式 `simulated_turn_ms=1500`，须小于转向超时。手动模式每阶段使用 `manual_timeout_ms=10000` |
 
-从旧配置升级时需同步 [总配置](configs/auto_aim.yaml) 的跟踪段和 `fire_max_frame_gap_ms`。将原来的 `track_measure_noise` 分别填入 `track_lateral_noise` 和 `track_depth_noise` 可以保持原有位置方差。`track_process_noise` 为 CV 的加速度谱密度，单位 m²/s³。`track_jerk_noise` 为 CA 的加加速度谱密度，单位 m²/s⁵。配置会在构造时校验，包括未启用模型的字段。实拍验证时可先用只读的 `tracker_test` 查看两条圆周和状态变化。
+从旧配置升级时需同步 [总配置](configs/auto_aim.yaml) 的跟踪段和 `fire_max_frame_gap_ms`。将原来的 `track_measure_noise` 分别填入 `track_lateral_noise` 和 `track_depth_noise` 可以保持原有位置方差。`track_process_noise` 为 CV 的加速度谱密度，单位 m²/s³。`track_jerk_noise` 为 CA 的加加速度谱密度，单位 m²/s⁵。配置会在构造时校验，包括未启用模型的字段。仅查看两条圆周和状态变化时，运行 `./build/tracker_test configs/auto_aim.yaml --offline`。
 
 #### 静止单板噪声估计
 

@@ -117,5 +117,5 @@ fire_max_dist_mm: 7000.0    # min_lightbar_area 对应 6.29m，留一点余量
 bullet_speed: 23.0 # 弹速，m/s，串口有效值优先；电控回 0（未接裁判系统）或还没收到时用本值
 gravity: 9.8 # 重力加速度，m/s²，解算下坠量用
 air_drag_k: 0.0 # 空气阻力系数，1/m，0 表示不算阻力；用 calibration/drag_fit 反解后填进来
-com_port: "/dev/ttyACM0" # 留空则不接串口，姿态固定为 0，纯离线调试
+com_port: "/dev/ttyACM0" # 上机测试加 --offline 可跳过串口，无需改此值。留空则全局禁用串口
 baud_rate: 115200
