@@ -183,29 +183,30 @@ int main(int argc, char *argv[])
                     frame.img, solver.project(tracked->armor(0.0, i), tracked->armor_yaw(0.0, i)),
                     vision::color_tracked);
 
-        // 指令方向在瞄准距离处的装甲板位置，归零期没有距离，取 5m 兜底
-        auto display = command;
-        if (display.distance <= 0.0)
-            display.distance = 5.0;
-        const Eigen::Vector3d aim = aimer.aim_point(display);
-        const Eigen::Vector3d now = tracked ? tracked->armor(0.0) : aim; // 无目标时退化到自身
-        const auto box = solver.project(now + lead_scale * (aim - now), command.armor_yaw);
-        vision::draw_quad(frame.img, box, vision::color_hit); // 红框：击打位置
-
-        const auto at = vision::center_of(box);
-        cv::circle(frame.img, at, 10, vision::color_hit, 2); // 红圈红叉：击打点
-        cv::line(frame.img, at - cv::Point2f(16, 0), at + cv::Point2f(16, 0), vision::color_hit, 1);
-        cv::line(frame.img, at - cv::Point2f(0, 16), at + cv::Point2f(0, 16), vision::color_hit, 1);
+        cv::Point2f label(10, 30);
+        if (tracked && vision::has_aim_marker(command))
+        {
+            const auto now = tracked->armor(0.0);
+            const auto aim = aimer.aim_point(command);
+            const auto box = solver.project(now + lead_scale * (aim - now), command.armor_yaw);
+            vision::draw_quad(frame.img, box, vision::color_hit);
+            const auto at = vision::center_of(box);
+            cv::circle(frame.img, at, 10, vision::color_hit, 2);
+            cv::line(frame.img, at - cv::Point2f(16, 0), at + cv::Point2f(16, 0), vision::color_hit,
+                     1);
+            cv::line(frame.img, at - cv::Point2f(0, 16), at + cv::Point2f(0, 16), vision::color_hit,
+                     1);
+            label = at + cv::Point2f(-200, 34);
+        }
 
         cv::putText(frame.img,
                     cv::format("yaw %+.2f  pitch %+.2f  d %.2f  %s", cmd_yaw, cmd_pitch,
                                command.distance, state),
-                    at + cv::Point2f(-200, 34), cv::FONT_HERSHEY_SIMPLEX, 0.7, vision::color_text,
-                    2);
+                    label, cv::FONT_HERSHEY_SIMPLEX, 0.7, vision::color_text, 2);
         cv::putText(frame.img,
                     cv::format("mode %d  shoot %d  empty %d", mode, command.shoot ? 1 : 0,
                                command.is_empty ? 1 : 0),
-                    at + cv::Point2f(-200, 66), cv::FONT_HERSHEY_SIMPLEX, 0.7, vision::color_text,
+                    label + cv::Point2f(0, 32), cv::FONT_HERSHEY_SIMPLEX, 0.7, vision::color_text,
                     2);
 
         cv::imshow("auto_aim_test", frame.img);

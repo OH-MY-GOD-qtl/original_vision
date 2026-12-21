@@ -1,13 +1,23 @@
 #pragma once
 
 #include <array>
+#include <cmath>
 
 #include <opencv2/imgproc.hpp>
 
+#include "command.hpp"
 #include "target.hpp"
 
 namespace vision
 {
+
+// 停留期可能沿用上帧距离，归零期仍可能接管云台。仅绘制本帧有效解。
+inline bool has_aim_marker(const Command &command)
+{
+    return command.control && !command.is_empty && command.distance > 0 &&
+           std::isfinite(command.distance) && std::isfinite(command.yaw) &&
+           std::isfinite(command.pitch) && std::isfinite(command.armor_yaw);
+}
 
 inline const char *track_label(TrackState state)
 {

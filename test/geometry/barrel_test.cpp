@@ -1,8 +1,10 @@
 #include "aimer.hpp"
+#include "viz.hpp"
 
 #include <array>
 #include <cmath>
 #include <fstream>
+#include <limits>
 #include <stdexcept>
 
 #include <yaml-cpp/yaml.h>
@@ -67,10 +69,21 @@ void verify(const YAML::Node &config, const YAML::Node &scene, const std::string
               std::abs(cmd.flight - flight) < 1e-7 && std::abs(cmd.distance - d) < 1e-6 &&
               cmd.miss < 1e-6 && (aimer.aim_point(cmd) - point).norm() < 1e-6,
           "预瞄、对准或投影未使用枪管外参");
+    check(has_aim_marker(cmd), "有效解没有预测标记");
+    auto display = cmd;
+    display.is_empty = true;
+    check(!has_aim_marker(display), "停留期仍显示上帧预测标记");
+    display.distance = 0;
+    check(!has_aim_marker(display), "归零期仍显示预测标记");
+    display.is_empty = false;
+    check(!has_aim_marker(display), "零距离仍显示预测标记");
+    display.distance = std::numeric_limits<double>::infinity();
+    check(!has_aim_marker(display), "非有限距离仍显示预测标记");
     target.center = behind;
     target.velocity.setZero();
     const auto next = std::chrono::steady_clock::time_point{} + std::chrono::milliseconds(1);
     const auto invalid = aimer.aim(target, speed, yaw, pitch, next);
+    check(!has_aim_marker(invalid), "无效解仍显示预测标记");
     check(!invalid.control && !invalid.shoot && invalid.is_empty, "无效解仍在控制");
 }
 } // namespace

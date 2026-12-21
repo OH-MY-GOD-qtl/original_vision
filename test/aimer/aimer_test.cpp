@@ -120,7 +120,7 @@ int main(int argc, char *argv[])
                 vision::draw_quad(frame.img, armor.corners, vision::color_detected);
         }
 
-        if (!command.is_empty) // 红框：指令方向在弹道长度处的击打位置
+        if (vision::has_aim_marker(command)) // 红框：指令方向在弹道长度处的击打位置
         {
             const Eigen::Vector3d aim = aimer.aim_point(command);
             vision::draw_quad(frame.img, solver.project(aim, command.armor_yaw),

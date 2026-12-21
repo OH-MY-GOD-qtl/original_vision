@@ -94,15 +94,17 @@ int main(int argc, char *argv[])
                     frame.img, solver.project(tracked->armor(0.0, i), tracked->armor_yaw(0.0, i)),
                     vision::color_tracked);
 
-            // 击打位置：交给 Aimer 算，工具不重复弹道
-            const Eigen::Vector3d aim = aimer.aim_point(command);
-            const auto future =
-                solver.project(tracked->armor(0.0) + lead_scale * (aim - tracked->armor(0.0)),
-                               command.armor_yaw); // 朝向用 Aimer 选中的那块板
-            vision::draw_quad(frame.img, future, vision::color_hit); // 红：击打位置
-
-            const cv::Point2f ahead = vision::center_of(future);
-            cv::circle(frame.img, ahead, 4, vision::color_hit, -1); // 红点：击打点
+            cv::Point2f label(10, 30);
+            if (vision::has_aim_marker(command))
+            {
+                const auto now = tracked->armor(0.0);
+                const auto aim = aimer.aim_point(command);
+                const auto future =
+                    solver.project(now + lead_scale * (aim - now), command.armor_yaw);
+                vision::draw_quad(frame.img, future, vision::color_hit);
+                label = vision::center_of(future);
+                cv::circle(frame.img, label, 4, vision::color_hit, -1);
+            }
 
             cv::putText(frame.img,
                         cv::format("%s %.0fms v=%.2f w=%.2f r=%.0f/%.0f dy=%.0fmm",
@@ -110,7 +112,7 @@ int main(int argc, char *argv[])
                                    tracked->velocity.norm(), tracked->omega,
                                    tracked->radii[0] * 1000, tracked->radii[1] * 1000,
                                    tracked->dy * 1000),
-                        ahead, cv::FONT_HERSHEY_SIMPLEX, 0.7, vision::color_text, 2);
+                        label, cv::FONT_HERSHEY_SIMPLEX, 0.7, vision::color_text, 2);
         }
 
         cv::imshow("tracker_test", frame.img);
