@@ -8,7 +8,7 @@ struct Command
 {
     double yaw = 0.0;       // 相对小 yaw 零位的目标角，正为向右
     double pitch = 0.0;     // 目标俯仰角，正为向上
-    double distance = 0.0;  // 弹道长度，m
+    double distance = 0.0;  // 枪口到重力修正后瞄准点的直线距离，m
     double flight = 0.0;    // 弹丸飞行时间，s
     double armor_yaw = 0.0; // 弹着时被瞄那块板的朝向，只给可视化用
     double miss = 0.0;      // 云台当前方向与指令的横向偏差，m，开火门的判据

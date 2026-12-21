@@ -1,6 +1,8 @@
 #include "aimer.hpp"
 #include "angle.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <stdexcept>
 
@@ -35,6 +37,11 @@ namespace vision
 Aimer::Aimer(const std::string &config_path)
 {
     const YAML::Node yaml = YAML::LoadFile(config_path); // 缺少配置项或类型错误会抛异常
+    const auto axis = yaml["pitch_axis_offset_mm"].as<std::array<double, 3>>();
+    pitch_axis_ = Eigen::Vector3d(axis[0], axis[1], axis[2]) / 1000.0;
+    barrel_length_ = yaml["barrel_length_mm"].as<double>() / 1000.0;
+    if (!pitch_axis_.allFinite() || !std::isfinite(barrel_length_) || barrel_length_ < 0)
+        throw std::invalid_argument("pitch_axis_offset_mm 必须有限，barrel_length_mm 必须有限且非负");
     gravity_ = yaml["gravity"].as<double>();
     air_drag_k_ = yaml["air_drag_k"].as<double>();
     lost_hold_s_ = yaml["lost_hold_ms"].as<double>() / 1000.0;
@@ -47,6 +54,46 @@ Aimer::Aimer(const std::string &config_path)
         throw std::invalid_argument("fire_max_frame_gap_ms 必须为有限正数");
     fire_min_dist_m_ = yaml["fire_min_dist_mm"].as<double>() / 1000.0;
     fire_max_dist_m_ = yaml["fire_max_dist_mm"].as<double>() / 1000.0;
+}
+
+Eigen::Vector3d Aimer::pitch_origin(double yaw) const
+{
+    return Eigen::AngleAxisd(yaw, Eigen::Vector3d::UnitY()) * pitch_axis_;
+}
+
+Eigen::Vector3d Aimer::from_pitch(const Eigen::Vector3d &point) const
+{
+    // 在随 yaw 转动的坐标系中，枪管轴线上的点与 pitch 轴具有相同的 x。
+    const double horizontal = std::hypot(point.x(), point.z());
+    if (horizontal <= std::abs(pitch_axis_.x()))
+        return Eigen::Vector3d::Zero();
+    const double yaw = std::atan2(point.x(), point.z()) - std::asin(pitch_axis_.x() / horizontal);
+    return point - pitch_origin(yaw);
+}
+
+double Aimer::muzzle_range(const Eigen::Vector3d &point) const
+{
+    return std::max(0.0, from_pitch(point).norm() - barrel_length_);
+}
+
+Eigen::Vector3d Aimer::aim_point(const Command &command) const
+{
+    return pitch_origin(command.yaw) +
+           (barrel_length_ + command.distance) * direction_of(command.yaw, command.pitch);
+}
+
+bool Aimer::aimed_at(
+    const Command &command, double gimbal_yaw, double gimbal_pitch, double &miss) const
+{
+    // 当前枪管轴线与过瞄准点、垂直于指令方向的平面相交；两姿态的 pitch 轴位置可不同。
+    const Eigen::Vector3d dir_cmd = direction_of(command.yaw, command.pitch);
+    const Eigen::Vector3d dir_gimbal = direction_of(gimbal_yaw, gimbal_pitch);
+    const Eigen::Vector3d delta = aim_point(command) - pitch_origin(gimbal_yaw);
+    const double cosine = dir_cmd.dot(dir_gimbal);
+    const double along = cosine > 0.0 ? delta.dot(dir_cmd) / cosine : 0.0;
+    miss = (delta - along * dir_gimbal).norm();
+    return along > barrel_length_ && miss < fire_miss_m_ &&
+           command.distance > fire_min_dist_m_ && command.distance < fire_max_dist_m_;
 }
 
 Command Aimer::aim(
@@ -78,15 +125,15 @@ Command Aimer::aim(
     {
         last_target_ = t;
         last_command_ = solve(*target, bullet_speed);
+        if (!last_command_.control)
+        {
+            on_target_since_.reset();
+            return last_command_;
+        }
 
-        // 开火门：光轴与指令的夹角（atan2 比 acos 在小角度下稳）折算成弹着点横向偏差
-        const Eigen::Vector3d dir_cmd = direction_of(last_command_.yaw, last_command_.pitch);
-        const Eigen::Vector3d dir_gimbal = direction_of(gimbal_yaw, gimbal_pitch);
-        const double err = std::atan2(dir_cmd.cross(dir_gimbal).norm(), dir_cmd.dot(dir_gimbal));
-        const double miss_m = last_command_.distance * std::tan(err);
-        const bool aimed = target->state == TrackState::Tracking && err < pi / 2 &&
-                           miss_m < fire_miss_m_ && last_command_.distance > fire_min_dist_m_ &&
-                           last_command_.distance < fire_max_dist_m_;
+        double miss_m = 0.0;
+        const bool aligned = aimed_at(last_command_, gimbal_yaw, gimbal_pitch, miss_m);
+        const bool aimed = target->state == TrackState::Tracking && aligned;
         if (!aimed)
             on_target_since_.reset(); // 待确认和纯预测只跟随，不计入连续对准时间
         else if (!on_target_since_ || dt > fire_max_frame_gap_s_)
@@ -128,20 +175,26 @@ Command Aimer::solve(const Target &target, double bullet_speed) const
 {
     // 先粗算飞行时间，按弹着时刻选正对相机的那块板
     const int visible = best_plate(target, 0.0); // 参考板可能已转到背面
-    const double now_range = target.armor(0.0, visible).norm();
+    const double now_range = muzzle_range(target.armor(0.0, visible));
     const double coarse = flight_time(air_drag_k_, now_range, bullet_speed);
     const Eigen::Vector3d rough = target.armor(coarse + latency_s_, visible);
-    const double rough_flight = flight_time(air_drag_k_, rough.norm(), bullet_speed);
+    const double rough_flight = flight_time(air_drag_k_, muzzle_range(rough), bullet_speed);
     const int plate = best_plate(target, rough_flight + latency_s_);
 
     double flight;
     const Eigen::Vector3d aim = ballistic_aim(target, bullet_speed, 0.0, plate, flight);
 
-    const Eigen::Vector2d angles = angles_of(aim);
     Command command;
+    command.distance = muzzle_range(aim);
+    if (command.distance <= 0.0)
+    {
+        command.is_empty = true;
+        command.control = false;
+        return command;
+    }
+    const Eigen::Vector2d angles = angles_of(from_pitch(aim));
     command.yaw = angles.x();
     command.pitch = angles.y(); // 正为向上
-    command.distance = aim.norm();
     command.flight = flight;
     command.armor_yaw = target.armor_yaw(flight + latency_s_, plate); // 框的朝向按这块板画
 
@@ -151,7 +204,8 @@ Command Aimer::solve(const Target &target, double bullet_speed) const
     const auto angles_at = [&](double s)
     {
         double shifted_flight;
-        return angles_of(ballistic_aim(target, bullet_speed, s, plate, shifted_flight));
+        const auto shifted = ballistic_aim(target, bullet_speed, s, plate, shifted_flight);
+        return muzzle_range(shifted) > 0.0 ? angles_of(from_pitch(shifted)) : angles;
     };
     const Eigen::Vector2d back = angles_at(-vel_step_s);
     const Eigen::Vector2d front = angles_at(vel_step_s);
@@ -167,9 +221,10 @@ Eigen::Vector3d Aimer::ballistic_aim(
     const Target &target, double bullet_speed, double s, int plate, double &flight) const
 {
     // 两段式初值：先按当前位置估飞行时间，再前推目标重算
-    const double coarse = flight_time(air_drag_k_, target.armor(s, plate).norm(), bullet_speed);
+    const double coarse =
+        flight_time(air_drag_k_, muzzle_range(target.armor(s, plate)), bullet_speed);
     const Eigen::Vector3d rough = target.armor(s + coarse + latency_s_, plate);
-    flight = flight_time(air_drag_k_, rough.norm(), bullet_speed);
+    flight = flight_time(air_drag_k_, muzzle_range(rough), bullet_speed);
 
     // 重力抬高瞄准点后倾斜弹道变长，flight 用抬高后的距离重算到自洽
     const auto aim_at = [&](double f)
@@ -181,7 +236,7 @@ Eigen::Vector3d Aimer::ballistic_aim(
     Eigen::Vector3d aim = aim_at(flight);
     for (int i = 0; i < 5; ++i)
     {
-        flight = flight_time(air_drag_k_, aim.norm(), bullet_speed);
+        flight = flight_time(air_drag_k_, muzzle_range(aim), bullet_speed);
         aim = aim_at(flight);
     }
     return aim;

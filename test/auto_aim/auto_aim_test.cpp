@@ -184,9 +184,10 @@ int main(int argc, char *argv[])
                     vision::color_tracked);
 
         // 指令方向在瞄准距离处的装甲板位置，归零期没有距离，取 5m 兜底
-        const double distance = command.distance > 0.0 ? command.distance : 5.0;
-        const Eigen::Vector3d aim =
-            vision::direction_of(command.yaw, command.pitch) * distance;
+        auto display = command;
+        if (display.distance <= 0.0)
+            display.distance = 5.0;
+        const Eigen::Vector3d aim = aimer.aim_point(display);
         const Eigen::Vector3d now = tracked ? tracked->armor(0.0) : aim; // 无目标时退化到自身
         const auto box = solver.project(now + lead_scale * (aim - now), command.armor_yaw);
         vision::draw_quad(frame.img, box, vision::color_hit); // 红框：击打位置

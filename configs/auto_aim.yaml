@@ -68,7 +68,8 @@ handeye_yaw_deg: 0.7730
 handeye_pitch_deg: 1.3430
 handeye_roll_deg: 2.6000
 handeye_offset_mm: [-88.184, -21.885, 194.566]
-pitch_axis_offset_mm: [0.0, 0.0, -207.320]
+pitch_axis_offset_mm: [0.0, 0.0, -207.320] # 小 yaw 轴到 pitch 轴，随小 yaw 转动
+barrel_length_mm: 180.0 # 待实测：pitch 轴沿枪管中心线到枪口端面，mm，0 表示枪口在 pitch 轴上
 
 # ---- 跟踪 ----
 armor_radius: 200.0               # 两组半径的共同初值，mm
@@ -106,7 +107,7 @@ return_deg_per_s: 30.0
 latency_ms: 12.0            # 曝光中点到云台到位的延迟，ms，打运动靶标定
 
 # ---- 开火 ----
-# 光轴偏差折算到弹着平面上的偏移距离小于 fire_miss_mm，且连续保持 fire_delay_ms 才置 mode 2
+# 当前枪管轴线在瞄准平面上的偏移距离小于 fire_miss_mm，且连续保持 fire_delay_ms 才置 mode 2
 fire_miss_mm: 60.0          # 弹着点对板心的偏差，mm；板面半宽约 70、后仰投影半高约 60，60 贴纵向边缘，整面计命中
 fire_delay_ms: 50.0
 fire_max_frame_gap_ms: 10.0 # 相邻曝光中点间隔超过此值就重新计时，正常约 6.05 ms，丢一帧约 12.09 ms

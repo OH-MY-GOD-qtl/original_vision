@@ -45,7 +45,7 @@ trtexec --onnx=assets/yolo/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx \
 ./build/calibration/detector_tuning configs/auto_aim.yaml    # 调整传统检测参数
 ./build/calibration/thread_scan configs/auto_aim.yaml        # 比较 OpenCV 线程数
 ./build/calibration/measurement_noise configs/auto_aim.yaml recording.avi  # 换成实测录像路径
-./build/calibration/drag_fit configs/auto_aim.yaml 3,5 5,27  # 示例数据，每组为距离(m),偏低量(mm)
+./build/calibration/drag_fit configs/auto_aim.yaml 3,5 5,27  # 示例数据，每组为枪口到靶的距离(m),偏低量(mm)
 ```
 
 ### 测试（test）
@@ -135,6 +135,8 @@ Camera → Frame → Detector → Armor[] → Solver → Tracker → Target → 
 [运动模型](src/tracker_motion.cpp) 默认用 `cv`，另有自适应过程噪声（`adaptive`）、匀加速（`ca`）和交互多模型（`imm`）。可用上方的 `tracker_models` 回归对比持续加速和急停时的预测误差。
 
 **同帧出现多块板或重复框，如何关联？** 单目深度误差通常大于横向误差，因此只沿视线按解算方差放宽距离门限。通过门限后，用归一化创新平方（NIS）剔除异常观测，再按 `NIS + log(det(S))` 选最低分，避免高不确定度候选仅因 NIS 偏小而胜出。这里 `S` 是创新协方差。每个框、每个板号每帧最多更新一次。
+
+**弹丸从哪里开始飞行？** 上机前在 [配置](configs/auto_aim.yaml) 中填写 `barrel_length_mm`，沿枪管中心线从 pitch 轴量到枪口端面。配置当前填 180 mm（待实测），填 0 表示枪口就在 pitch 轴上。假设枪管中心线垂直穿过 pitch 轴，`pitch_axis_offset_mm` 只随小 yaw 转动，枪管再随 pitch 转动。跟踪保留世界坐标，瞄准器从 pitch 轴求方向，扣除枪管长度后得到枪口至重力修正点的距离 `Command::distance`，用于估算飞行时间和判断射程。
 
 **换板瞬间，如何避免前馈尖峰？** [瞄准器](src/aimer.cpp) 先估算飞行时间，按预计弹着时刻选择正对相机的板，再结合延迟、重力和阻力迭代计算瞄准点。直接对相邻帧求差会把换板造成的角度跳变算成角速度。代码固定选中的板号，在预瞄模型上取前后各 5 ms 做中心差分，计算角速度和角加速度。
 

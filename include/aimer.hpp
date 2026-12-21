@@ -22,9 +22,20 @@ class Aimer
         const std::optional<Target> &target, double bullet_speed, double gimbal_yaw,
         double gimbal_pitch, std::chrono::steady_clock::time_point t);
 
+    // 指令对应的世界系瞄准点（已抬高补偿重力），供投影显示
+    Eigen::Vector3d aim_point(const Command &command) const;
+
   private:
+    Eigen::Vector3d pitch_origin(double yaw) const;
+    Eigen::Vector3d from_pitch(const Eigen::Vector3d &point) const;
+    double muzzle_range(const Eigen::Vector3d &point) const;
+    bool aimed_at(
+        const Command &command, double gimbal_yaw, double gimbal_pitch, double &miss) const;
+    Eigen::Vector3d pitch_axis_;  // 小 yaw 零位时的 pitch 轴位置，m
+    double barrel_length_;        // pitch 轴沿枪管到枪口，m
+
     Command solve(const Target &target, double bullet_speed) const;
-    // 预瞄点与重力修正自洽，flight 返回收敛后的飞行时间，s 为目标模型时间平移
+    // 返回世界系重力修正后的预瞄点，flight 返回收敛后的飞行时间，s 为目标模型时间平移
     Eigen::Vector3d ballistic_aim(
         const Target &target, double bullet_speed, double s, int plate, double &flight) const;
     int best_plate(const Target &target, double t) const; // t 时刻最正面朝向相机的板

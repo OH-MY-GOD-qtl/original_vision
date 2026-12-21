@@ -89,7 +89,9 @@ int main(int argc, char *argv[])
         const auto [miss_max, miss_med] = max_and_median(misses);
 
         const double miss_mm = command.miss * 1000.0;
-        const double err_deg = std::atan2(command.miss, command.distance) * rad2deg;
+        const auto actual = vision::direction_of(gimbal.yaw(), gimbal.pitch());
+        const auto desired = vision::direction_of(command.yaw, command.pitch);
+        const double err_deg = std::atan2(actual.cross(desired).norm(), actual.dot(desired)) * rad2deg;
         const double aim_ms = command.aim_s * 1000.0;
         const int mode = vision::Gimbal::mode_of(follow);
 
@@ -119,8 +121,7 @@ int main(int argc, char *argv[])
 
         if (!command.is_empty) // 红框：指令方向在弹道长度处的击打位置
         {
-            const Eigen::Vector3d aim =
-                vision::direction_of(command.yaw, command.pitch) * command.distance;
+            const Eigen::Vector3d aim = aimer.aim_point(command);
             vision::draw_quad(frame.img, solver.project(aim, command.armor_yaw),
                               vision::color_hit);
         }

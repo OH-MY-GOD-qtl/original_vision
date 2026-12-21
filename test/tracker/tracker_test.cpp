@@ -95,8 +95,7 @@ int main(int argc, char *argv[])
                     vision::color_tracked);
 
             // 击打位置：交给 Aimer 算，工具不重复弹道
-            const Eigen::Vector3d aim =
-                vision::direction_of(command.yaw, command.pitch) * command.distance;
+            const Eigen::Vector3d aim = aimer.aim_point(command);
             const auto future =
                 solver.project(tracked->armor(0.0) + lead_scale * (aim - tracked->armor(0.0)),
                                command.armor_yaw); // 朝向用 Aimer 选中的那块板
