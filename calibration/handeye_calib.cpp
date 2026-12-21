@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <future>
 #include <optional>
 #include <string>
 #include <vector>
@@ -17,6 +18,7 @@
 
 #include "angle.hpp"
 #include "camera.hpp"
+#include "chessboard.hpp"
 #include "gimbal.hpp"
 
 namespace
@@ -233,34 +235,40 @@ std::vector<Shot> capture_shots(const std::string &config_path, const cv::Mat &c
     cv::namedWindow(win, cv::WINDOW_NORMAL);
     cv::resizeWindow(win, 960, 720);
 
-    const int flags = cv::CALIB_CB_ADAPTIVE_THRESH | cv::CALIB_CB_NORMALIZE_IMAGE;
+    using namespace std::chrono_literals;
+    calibration::ChessboardPreview preview(pattern);
     std::vector<Shot> shots;
     vision::Frame frame;
+    std::future<std::optional<Shot>> pending;
+    const char *status = "";
+    const auto finish = [&]
+    {
+        auto shot = pending.get();
+        if (!shot)
+        {
+            status = "not saved";
+            std::printf("棋盘检测或 PnP 失败，跳过\n");
+            return;
+        }
+        shots.push_back(std::move(*shot));
+        status = "saved";
+        std::printf("[%zu] yaw %+.1f  pitch %+.1f\n", shots.size(), shots.back().yaw * rad2deg,
+                    shots.back().pitch * rad2deg);
+    };
 
     while (true)
     {
         camera.read(frame);
         gimbal.read();
-
-        cv::Mat gray;
-        cv::cvtColor(frame.img, gray, cv::COLOR_BGR2GRAY);
-
-        std::vector<cv::Point2f> corners;
-        const bool found = cv::findChessboardCorners(gray, pattern, corners, flags);
-        if (found)
-            cv::cornerSubPix(gray, corners, {11, 11}, {-1, -1},
-                             cv::TermCriteria(cv::TermCriteria::EPS + cv::TermCriteria::MAX_ITER,
-                                              30, 0.001));
-
-        cv::Mat view = frame.img.clone(); // 画在副本上，采集用的是干净角点
-        if (found)
-            cv::drawChessboardCorners(view, pattern, corners, true);
-
-        // 姿态取曝光中点那一刻，与总链路 solver.set_attitude 同一条时间轴
         const auto attitude = gimbal.attitude_at(frame.timestamp);
-        char text[128];
-        std::snprintf(text, sizeof text, "yaw %+.1f  pitch %+.1f  shots %zu",
-                      attitude.yaw * rad2deg, attitude.pitch * rad2deg, shots.size());
+        if (pending.valid() && pending.wait_for(0ms) == std::future_status::ready)
+            finish();
+
+        cv::Mat view = frame.img.clone();
+        const bool found = preview.draw(view);
+        const auto text =
+            cv::format("yaw %+.1f  pitch %+.1f  shots %zu  %s", attitude.yaw * rad2deg,
+                       attitude.pitch * rad2deg, shots.size(), status);
         cv::putText(view, text, {20, 50}, cv::FONT_HERSHEY_SIMPLEX, 1.0,
                     found ? cv::Scalar(0, 255, 0) : cv::Scalar(0, 0, 255), 2);
         cv::imshow(win, view);
@@ -268,31 +276,43 @@ std::vector<Shot> capture_shots(const std::string &config_path, const cv::Mat &c
         const int key = cv::waitKey(1);
         if (key == 'q')
             break;
+        if (pending.valid())
+            continue; // checking 期间不重复采样或撤销上一组
         if (key == 'd' && !shots.empty())
         {
             shots.pop_back();
+            status = "removed";
             std::printf("撤销一组，剩 %zu 组\n", shots.size());
             continue;
         }
-        if (key != 's' || !found)
+        if (key != 's')
             continue;
+        if (attitude.sample_gap_s < 0)
+        {
+            status = "no pose";
+            continue;
+        }
         if (repeated_pose(shots, attitude.yaw, attitude.pitch))
         {
+            status = "duplicate";
             std::printf("这个姿势已采过，换个角度\n");
             continue;
         }
 
-        const auto shot = make_shot(board, corners, camera_matrix, distort, attitude);
-        if (!shot)
-        {
-            std::printf("PnP 失败或棋盘格在相机后方，跳过\n");
-            continue;
-        }
-        shots.push_back(*shot);
-        std::printf("[%zu] yaw %+.1f  pitch %+.1f\n", shots.size(), shot->yaw * rad2deg,
-                    shot->pitch * rad2deg);
+        // 原图和曝光中点姿态一同按值交给后台，主线程继续读相机和串口。
+        status = "checking";
+        pending = std::async(std::launch::async,
+                             [image = frame.img.clone(), attitude, pattern, &board, &camera_matrix,
+                              &distort]() -> std::optional<Shot>
+                             {
+                                 auto corners = calibration::find_corners(image, pattern, true);
+                                 if (corners.empty())
+                                     return std::nullopt;
+                                 return make_shot(board, corners, camera_matrix, distort, attitude);
+                             });
     }
-
+    if (pending.valid())
+        finish();
     return shots;
 }
 

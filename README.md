@@ -48,6 +48,10 @@ trtexec --onnx=assets/yolo/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx \
 ./build/calibration/drag_fit configs/auto_aim.yaml 3,5 5,27  # 示例数据，每组为枪口到靶的距离(m),偏低量(mm)
 ```
 
+`capture` 在半分辨率预览图上异步查找配置指定的内角点，提示可能稍有滞后。棋盘静止后按 `s`，即使显示 `search` 也可尝试。程序会在后台复核按键时的原图，`checking` 期间不接受下一次保存。看到 `saved` 后再拍下一张，`not saved` 表示本次未保存。按 `q` 退出会等待当前任务完成。已有编号会跳过，不同标定批次请使用不同目录。
+
+`handeye_calib` 共用上述异步预览。按 `s` 后，后台用原图精修角点并解算位姿，姿态取同一帧曝光中点的串口记录。`no pose` 表示还没有姿态记录，`duplicate` 表示姿态重复。`checking` 时暂不接受 `s` 和 `d`，按 `q` 会等本次采样完成再解算。以 `shots` 计数增加为采样成功的标志。
+
 ### 测试（test）
 
 #### 离线回归

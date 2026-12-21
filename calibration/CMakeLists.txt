@@ -14,7 +14,7 @@ add_executable(drag_fit drag_fit.cpp)
 target_link_libraries(drag_fit PRIVATE yaml-cpp)
 
 add_executable(capture capture.cpp)
-target_link_libraries(capture PRIVATE camera)
+target_link_libraries(capture PRIVATE camera Threads::Threads)
 set_target_properties(capture PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARCH}")
 
 add_executable(burst_capture burst_capture.cpp)
@@ -25,7 +25,7 @@ add_executable(camera_calib camera_calib.cpp)
 target_link_libraries(camera_calib PRIVATE ${OpenCV_LIBS} yaml-cpp)
 
 add_executable(handeye_calib handeye_calib.cpp)
-target_link_libraries(handeye_calib PRIVATE camera gimbal yaml-cpp)
+target_link_libraries(handeye_calib PRIVATE camera gimbal yaml-cpp Threads::Threads)
 set_target_properties(handeye_calib PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARCH}")
 
 add_executable(measurement_noise measurement_noise.cpp)

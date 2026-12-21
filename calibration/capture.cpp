@@ -1,7 +1,9 @@
-// 标定：采集棋盘格图像，识别到才允许存，按 s 存图，按 q 退出
+// 采集棋盘格：预览异步检测，按 s 校验并保存当前原图，按 q 退出
 // 用法：./build/calibration/capture configs/auto_aim.yaml configs/calibration.yaml assets/calib
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
+#include <future>
 #include <string>
 #include <vector>
 
@@ -11,68 +13,87 @@
 #include <yaml-cpp/yaml.h>
 
 #include "camera.hpp"
+#include "chessboard.hpp"
 
-int main(int, char *argv[])
+namespace
 {
-    const std::string config_path = argv[1]; // 相机参数，和总链路共用同一份
-    const std::string board_path = argv[2];  // 只要棋盘格几何
-    const std::string folder = argv[3];
+using namespace std::chrono_literals;
 
-    const YAML::Node yaml = YAML::LoadFile(board_path);
+bool save_frame(const cv::Mat &image, cv::Size pattern, const std::string &path)
+{
+    if (calibration::find_corners(image, pattern).empty())
+    {
+        std::fprintf(stderr, "当前原图未找到 %dx%d 内角点，未保存\n", pattern.width,
+                     pattern.height);
+        return false;
+    }
+    if (!cv::imwrite(path, image))
+    {
+        std::fprintf(stderr, "写入失败 %s\n", path.c_str());
+        return false;
+    }
+    std::printf("已保存 %s\n", path.c_str());
+    return true;
+}
+} // namespace
+
+int main(int argc, char *argv[])
+{
+    if (argc != 4)
+    {
+        std::fprintf(stderr, "用法：%s 相机配置 棋盘配置 保存目录\n", argv[0]);
+        return 1;
+    }
+    const auto yaml = YAML::LoadFile(argv[2]);
     const cv::Size pattern(yaml["pattern_cols"].as<int>(), yaml["pattern_rows"].as<int>());
-
-    std::filesystem::create_directories(folder); // 已存在则什么都不做
-
+    const std::filesystem::path folder = argv[3];
+    std::filesystem::create_directories(folder);
     const std::string win = "capture: s 存图, q 退出";
     cv::namedWindow(win, cv::WINDOW_NORMAL);
     cv::resizeWindow(win, 960, 720);
 
-    vision::Camera camera(config_path);
+    vision::Camera camera(argv[1]);
     vision::Frame frame;
-
-    // 不加 FAST_CHECK：它会筛掉低对比或出画的板子
-    const int flags = cv::CALIB_CB_ADAPTIVE_THRESH | cv::CALIB_CB_NORMALIZE_IMAGE;
-
-    // 配置值优先，另一个是型号标法误读（标的是内角点而非格数）
-    const std::vector<cv::Size> candidates = {pattern, {pattern.width + 1, pattern.height + 1}};
-
-    int count = 0;
+    calibration::ChessboardPreview preview(pattern);
+    std::future<bool> saving;
+    int index = 1;
+    int saved = 0;
+    std::string status;
     while (true)
     {
         camera.read(frame);
-
-        cv::Mat gray;
-        cv::cvtColor(frame.img, gray, cv::COLOR_BGR2GRAY);
-
-        cv::Mat view = frame.img.clone(); // 画在副本上，存下去的还是干净原图
-        cv::Size hit(0, 0);               // 本帧匹配上的尺寸，0 表示没匹配
-        std::vector<cv::Point2f> corners;
-        for (const auto &size : candidates)
+        if (saving.valid() && saving.wait_for(0ms) == std::future_status::ready)
         {
-            if (!cv::findChessboardCorners(gray, size, corners, flags))
-                continue;
-            hit = size;
-            cv::drawChessboardCorners(view, size, corners, true);
-            break;
+            const bool ok = saving.get();
+            saved += ok;
+            status = ok ? "saved" : "not saved";
         }
 
-        const std::string size_text = std::to_string(hit.width) + "x" + std::to_string(hit.height);
-        const std::string text = hit.width ? "match " + size_text : "no board";
+        cv::Mat view = frame.img.clone();
+        const bool found = preview.draw(view);
+        const auto text = cv::format("%s %dx%d  saved: %d  %s", found ? "match" : "search",
+                                     pattern.width, pattern.height, saved, status.c_str());
         cv::putText(view, text, {20, 50}, cv::FONT_HERSHEY_SIMPLEX, 1.2,
-                    hit == pattern ? cv::Scalar(0, 255, 0) : cv::Scalar(0, 0, 255), 2);
+                    found ? cv::Scalar(0, 255, 0) : cv::Scalar(0, 0, 255), 2);
         cv::imshow(win, view);
 
         const int key = cv::waitKey(1);
         if (key == 'q')
             break;
-        if (key != 's' || hit != pattern) // 只存配置尺寸的，其它尺寸存了也算不出内参
+        if (key != 's' || saving.valid())
             continue;
 
-        ++count;
-        const std::string path = folder + "/" + std::to_string(count) + ".jpg";
-        cv::imwrite(path, frame.img);
-        std::printf("[%d] 已保存 %s\n", count, path.c_str());
+        // 按键时复制当前帧，后台复核原图。重新启动时跳过已有编号。
+        std::filesystem::path path;
+        do
+        {
+            path = folder / (std::to_string(index++) + ".jpg");
+        } while (std::filesystem::exists(path));
+        status = "checking";
+        saving =
+            std::async(std::launch::async, save_frame, frame.img.clone(), pattern, path.string());
     }
-
+    if (saving.valid())
+        saving.get();
     return 0;
 }
