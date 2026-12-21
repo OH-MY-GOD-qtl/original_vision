@@ -59,8 +59,7 @@ std::array<cv::Point2f, 4> Solver::project(const Eigen::Vector3d &xyz, double ya
 std::array<cv::Point2f, 4> Solver::project(const Eigen::Vector3d &xyz,
                                            const Eigen::Matrix3d &rotation) const
 {
-    const Eigen::AngleAxisd tilt(-nominal_pitch_, Eigen::Vector3d::UnitX());
-    return corners_of(project_points(xyz, rotation * tilt, nullptr));
+    return corners_of(project_points(xyz, tilt_plate(rotation, nominal_pitch_), nullptr));
 }
 
 std::array<cv::Point2f, 4> Solver::project(const Eigen::Vector3d &xyz, double yaw, double pitch,

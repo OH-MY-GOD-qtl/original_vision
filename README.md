@@ -50,25 +50,41 @@ trtexec --onnx=assets/yolo/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx \
 
 ### 测试（test）
 
-[离线回归](test/)无需相机、电控串口或推理引擎。双 yaw 接管条件是仿真假设，实机限位和联动方式待确认。
+#### 离线回归
+
+编译时启用 `BUILD_TESTING=ON`。下列 9 项由 CTest 传入配置路径，无需相机、电控串口或推理引擎。单独运行时，把示例中的 `tracker_models` 换成表中任一 CTest 名称。
 
 ```bash
-(cd build && ctest --output-on-failure)       # 全部 8 项回归
+(cd build && ctest --output-on-failure)       # 全部 9 项回归
 (cd build && ctest -V -R '^tracker_models$')  # 单独对照四种运动模型
 ```
 
-上机测试仍需相机。`--offline` 跳过串口，使用零姿态和配置弹速，无法验证实际对准情况。下列注释标明去掉该选项后的行为。
+| CTest 名称 | 测试文件 | 验证内容 |
+|---|---|---|
+| `geometry` | [geometry_test.cpp](test/geometry/geometry_test.cpp) | 两轴与相机外参变换、灯条精修、六自由度位姿、异常观测、协方差与带噪跟踪 |
+| `yaw_frame` | [yaw_frame_test.cpp](test/geometry/yaw_frame_test.cpp) | 双 yaw 坐标变换、相对角速度及大 yaw 接管时的保持与回摆。两轴同轴和接管条件均为仿真假设 |
+| `barrel` | [barrel_test.cpp](test/geometry/barrel_test.cpp) | 零偏差、仅安装角、仅偏心及两者组合的正反变换，检查无效解与配置维度 |
+| `tracker_regression` | [tracker_regression_test.cpp](test/tracker/tracker_regression_test.cpp) | 世界系观测关联、换板、丢失重建、重新确认与连续对准计时 |
+| `tracker_motion` | [tracker_motion_test.cpp](test/tracker/tracker_motion_test.cpp) | 使用当前配置的运动模型回放启动、运动突变和目标交叉 |
+| `tracker_models` | [motion_models.cmake](test/tracker/motion_models.cmake) | 在构建目录生成配置副本，依次用 `cv`、`adaptive`、`ca`、`imm` 运行 `tracker_motion_test` |
+| `omni_view` | [omni_view_test.cpp](test/omni/omni_view_test.cpp) | 合成双路图像、帧龄、异步到帧和后视连续确认 |
+| `omni_controller` | [omni_controller_test.cpp](test/omni/omni_controller_test.cpp) | 前视抢占、模拟转向回执、冷却和超时故障 |
+| `omni_serial` | [omni_serial_test.cpp](test/omni/omni_serial_test.cpp) | 用伪终端模拟电控，检查姿态回传时效和串口只读行为 |
 
-```bash
-./build/camera_test configs/auto_aim.yaml                # 海康预览
-./build/camera2_test configs/auto_aim.yaml               # D435 预览
-./build/detector_test configs/auto_aim.yaml              # 海康检测框与耗时
-./build/detector2_test configs/auto_aim.yaml             # D435 检测框与耗时
-./build/solver_test configs/auto_aim.yaml --offline      # 位姿与重投影，接串口只读
-./build/tracker_test configs/auto_aim.yaml --offline     # 跟踪与换板，接串口仅跟随
-./build/aimer_test configs/auto_aim.yaml --offline       # 偏差与开火计时，接串口仅跟随
-./build/auto_aim_test configs/auto_aim.yaml --offline    # 全链路，接串口收到首帧姿态后可开火
-```
+#### 上机测试
+
+以下 8 个程序都需要相机。在仓库根目录执行表中命令。后四项通过 [serial_args.hpp](test/gimbal/serial_args.hpp) 解析可选参数 `--offline`，加上它会跳过串口，使用零姿态和配置弹速，无法验证实际对准情况。
+
+| 测试文件 | 运行命令 | 观察内容 | 接通串口并去掉 `--offline` 后 |
+|---|---|---|---|
+| [camera_test.cpp](test/camera/camera_test.cpp) | `./build/camera_test configs/auto_aim.yaml` | 海康预览 | 不使用串口 |
+| [camera2_test.cpp](test/camera/camera2_test.cpp) | `./build/camera2_test configs/auto_aim.yaml` | D435 预览 | 不使用串口 |
+| [detector_test.cpp](test/detector/detector_test.cpp) | `./build/detector_test configs/auto_aim.yaml` | 海康检测框与耗时 | 不使用串口 |
+| [detector2_test.cpp](test/detector/detector2_test.cpp) | `./build/detector2_test configs/auto_aim.yaml` | D435 检测框与耗时 | 不使用串口 |
+| [solver_test.cpp](test/solver/solver_test.cpp) | `./build/solver_test configs/auto_aim.yaml --offline` | 位姿与重投影 | 只读 |
+| [tracker_test.cpp](test/tracker/tracker_test.cpp) | `./build/tracker_test configs/auto_aim.yaml --offline` | 跟踪与换板 | 仅跟随 |
+| [aimer_test.cpp](test/aimer/aimer_test.cpp) | `./build/aimer_test configs/auto_aim.yaml --offline` | 偏差与开火计时 | 仅跟随 |
+| [auto_aim_test.cpp](test/auto_aim/auto_aim_test.cpp) | `./build/auto_aim_test configs/auto_aim.yaml --offline` | 全链路 | **收到首帧姿态后可能开火** |
 
 ### 应用（apps）
 
@@ -106,7 +122,7 @@ PlotJuggler 选择 **Streaming → UDP Server**，本机端口 `9870`，格式 J
 |---|---|
 | 有框但无轨迹 | `auto_aim_test` 的 `detector/armors`、`solver/solved`、`assoc/` 和 `quality/observed`。解算成功后仍可能被跟踪器拒绝 |
 | 转动时位置漂移 | `gimbal/sample_gap_ms`（−1 表示无记录）、`solver/max_px`、`predict/state`。纯预测期间仍会输出目标 |
-| 瞄准条件不稳定 | `aimer_test` 的 `fire/miss_mm`、`fire/aim_ms`、`fire/shoot`。实际发送模式看 `tx/mode`，此工具最高为 1 |
+| 瞄准条件不稳定 | `aimer_test` 的 `fire/gimbal_err_deg` 表示云台当前与指令前向的夹角，`fire/miss_mm` 表示枪管轴线在瞄准平面上的偏差。连续对准时间和判定结果看 `fire/aim_ms`、`fire/shoot`。实际发送模式看 `tx/mode`，此工具最高为 1 |
 | 双路抢占异常 | `omni_aim` 的 `front/pose_valid`、`front/armors`、`rear/hits`、`omni/task_id` 和 `omni/turn_state`（0 空闲、1 请求、2 转向、3 取消、4 异常） |
 
 ## 设计要点与工程决策
@@ -119,6 +135,7 @@ Camera → Frame → Detector → Armor[] → Solver → Tracker → Target → 
 
 - **时间**　[Frame](include/frame.hpp) 绑定 BGR 图像与曝光中点。解算按该时刻插值云台姿态，跟踪沿用帧时间，瞄准判断另读最新姿态和弹速。姿态历史使用主机读取回传的时间，串口传输延迟尚未实测。
 - **坐标**　[视觉坐标系](include/angle.hpp) 为右手系，x 右、y 下、z 前，yaw 向右为正，pitch 向上为正，内部角度用弧度。局部世界系以小 yaw 零位为基准，随大 yaw 转动。[Target](include/target.hpp) 的 `theta` 是圆心指向 0 号板的水平径向角，`omega` 是它相对局部世界系的变化率。回传 `yaw_vel` 是小 yaw 轴角速度，无法据此单独确定大 yaw 的转动。
+- **坐标变换**　相机和枪管共用 [pitch_to_world](include/angle.hpp)，两轴偏移只随小 yaw 旋转。Solver 将固定的相机外参与曝光时刻的云台姿态合成，缓存本帧的相机到世界系变换。Aimer 按当前姿态和指令姿态分别求枪口射线。
 - **观测**　[传统检测](src/detector.cpp) 和 [TensorRT 检测](src/yolo.cpp) 都输出从左上起顺时针排列的四角。[解算器](src/solver.cpp) 输出位姿和 `[x,y,z,yaw]` 协方差。解算失败时清空结果，跟踪器跳过 `solved=false` 的板。
 - **状态**　连续命中后从 `Detecting` 进入 `Tracking`，短时漏检进入 `TempLost` 并只做预测，超时丢弃旧轨迹。仅在 `Tracking` 且距离和偏差连续达标时允许开火。失去对准或帧间隔超过 `fire_max_frame_gap_ms` 会重置计时。
 
@@ -136,7 +153,9 @@ Camera → Frame → Detector → Armor[] → Solver → Tracker → Target → 
 
 **同帧出现多块板或重复框，如何关联？** 单目深度误差通常大于横向误差，因此只沿视线按解算方差放宽距离门限。通过门限后，用归一化创新平方（NIS）剔除异常观测，再按 `NIS + log(det(S))` 选最低分，避免高不确定度候选仅因 NIS 偏小而胜出。这里 `S` 是创新协方差。每个框、每个板号每帧最多更新一次。
 
-**弹丸从哪里开始飞行？** 上机前在 [配置](configs/auto_aim.yaml) 中填写 `barrel_length_mm`，沿枪管中心线从 pitch 轴量到枪口端面。配置当前填 180 mm（待实测），填 0 表示枪口就在 pitch 轴上。假设枪管中心线垂直穿过 pitch 轴，`pitch_axis_offset_mm` 只随小 yaw 转动，枪管再随 pitch 转动。跟踪保留世界坐标，瞄准器从 pitch 轴求方向，扣除枪管长度后得到枪口至重力修正点的距离 `Command::distance`，用于估算飞行时间和判断射程。
+**枪口位置和方向如何确定？** [枪管几何](include/angle.hpp) 以 pitch 轴参考点为原点。在云台零姿态下，`barrel_offset_mm` 是枪管中心线与 z=0 平面交点的 [x, y]，向右、向下为正。`barrel_angles_deg` 是枪管相对云台前向的 [yaw, pitch]，向右、向上为正。从交点沿中心线量到枪口端面得到 `barrel_length_mm`（当前 180 mm 待实测）。偏心与安装角全为零时枪管中心线穿过 pitch 轴参考点并沿云台前向。
+
+`pitch_axis_offset_mm` 只随小 yaw 转动，枪管随 pitch 和小 yaw 转动。跟踪保留世界坐标。[瞄准器](src/aimer.cpp) 结合重力修正点反求云台关节角和枪口距离 `Command::distance`。显示投影与对准偏差复用同一条枪口射线。无前向解或几何迭代不收敛时不接管云台。
 
 **换板瞬间，如何避免前馈尖峰？** [瞄准器](src/aimer.cpp) 先估算飞行时间，按预计弹着时刻选择正对相机的板，再结合延迟、重力和阻力迭代计算瞄准点。直接对相邻帧求差会把换板造成的角度跳变算成角速度。代码固定选中的板号，在预瞄模型上取前后各 5 ms 做中心差分，计算角速度和角加速度。
 

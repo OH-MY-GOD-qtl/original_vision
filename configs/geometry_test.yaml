@@ -27,3 +27,14 @@ yaw_frame:
   small_limit_deg: 30.0
   big_rate_rad_s: 0.25
   board_distance_m: 3.0
+
+# 离线枪管几何回归，虚构安装外参，仅用于生成已知姿态的测试点
+barrel:
+  pitch_axis_offset_mm: [12.0, -8.0, -200.0]
+  barrel_length_mm: 350.0
+  barrel_angles_deg: [2.0, -1.5]
+  barrel_offset_mm: [-18.0, 12.0]
+  yaw_deg: 25.0
+  pitch_deg: 12.0
+  distance_m: 4.0
+  velocity_m_s: [0.6, 0.0, -0.3]

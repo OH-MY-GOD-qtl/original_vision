@@ -66,10 +66,8 @@ class Solver
     cv::Mat distort_coeffs_;         // k1 k2 p1 p2 k3
     std::vector<cv::Point3d> model_; // 装甲板四角，单位 m，左上 右上 右下 左下
 
-    Eigen::Matrix3d R_camera2gimbal_ = Eigen::Matrix3d::Identity(); // 相机 → 云台
-    Eigen::Vector3d t_camera2gimbal_ = Eigen::Vector3d::Zero();     // 光心相对 pitch 轴，m
-    Eigen::Vector3d t_pitch_axis_ = Eigen::Vector3d::Zero();        // yaw 轴 → pitch 轴，m
-
+    Eigen::Isometry3d camera_to_pitch_; // 相机相对 pitch 轴的固定外参
+    Eigen::Vector3d pitch_axis_;        // 小 yaw 零位时的 pitch 轴参考点，m
     Eigen::Isometry3d camera_to_world_ = Eigen::Isometry3d::Identity(); // 当前帧的完整手眼变换
 };
 

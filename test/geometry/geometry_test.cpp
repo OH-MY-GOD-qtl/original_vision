@@ -86,6 +86,19 @@ void check_lightbars(const std::string &path)
     check(coarse.size() == 1 && coarse[0].corners[0].y == 20, "关闭精修未保留粗角点");
 }
 
+// 直角旋转的独立真值，避免正反变换中相同的顺序错误互相抵消。
+void check_transforms()
+{
+    const Eigen::Vector3d point(1, 2, 3);
+    const auto joints = vision::pitch_to_world(pi / 2, pi / 2, {4, 5, 6});
+    check(joints.translation().isApprox(Eigen::Vector3d(6, 5, -4)), "轴偏移应只随 yaw 旋转");
+    check((joints * point).isApprox(Eigen::Vector3d(8, 2, -5)), "云台两轴旋转顺序错误");
+
+    const auto camera = vision::camera_to_pitch(pi / 2, pi / 2, pi / 2, {4, 5, 6});
+    check(camera.translation().isApprox(Eigen::Vector3d(4, 5, 6)), "安装角改变了光心位置");
+    check((camera * point).isApprox(Eigen::Vector3d(5, 2, 8)), "相机安装旋转顺序错误");
+}
+
 void check_poses(vision::Solver &solver)
 {
     for (double yaw : {-0.15, 0.0, 0.15})
@@ -362,6 +375,7 @@ int main(int argc, char *argv[])
     const double nominal_pitch_deg = config["armor_tilt_deg"].as<double>() - 90.0;
     vision::Solver solver(path);
     check_noise_estimate();
+    check_transforms();
     check_poses(solver);
     check_full_pose(solver);
     check_noisy_pose(solver, nominal_pitch_deg, 0);

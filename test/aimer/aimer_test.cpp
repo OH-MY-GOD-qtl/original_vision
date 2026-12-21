@@ -91,7 +91,8 @@ int main(int argc, char *argv[])
         const double miss_mm = command.miss * 1000.0;
         const auto actual = vision::direction_of(gimbal.yaw(), gimbal.pitch());
         const auto desired = vision::direction_of(command.yaw, command.pitch);
-        const double err_deg = std::atan2(actual.cross(desired).norm(), actual.dot(desired)) * rad2deg;
+        const double gimbal_err_deg =
+            std::atan2(actual.cross(desired).norm(), actual.dot(desired)) * rad2deg;
         const double aim_ms = command.aim_s * 1000.0;
         const int mode = vision::Gimbal::mode_of(follow);
 
@@ -103,14 +104,14 @@ int main(int argc, char *argv[])
         }
 
         char json[512];
-        std::snprintf(
-            json, sizeof json,
-            "{\"timestamp\":%.6f,\"data\":{"
-            "\"fire/miss_mm\":%.2f,\"fire/miss_med_mm\":%.2f,\"fire/miss_max_mm\":%.2f,"
-            "\"fire/err_deg\":%.3f,\"fire/aim_ms\":%.1f,\"fire/shoot\":%d,"
-            "\"tx/mode\":%d,\"tx/dist\":%.4f}}",
-            std::chrono::duration<double>(frame.timestamp.time_since_epoch()).count(), miss_mm,
-            miss_med, miss_max, err_deg, aim_ms, command.shoot ? 1 : 0, mode, command.distance);
+        std::snprintf(json, sizeof json,
+                      "{\"timestamp\":%.6f,\"data\":{"
+                      "\"fire/miss_mm\":%.2f,\"fire/miss_med_mm\":%.2f,\"fire/miss_max_mm\":%.2f,"
+                      "\"fire/gimbal_err_deg\":%.3f,\"fire/aim_ms\":%.1f,\"fire/shoot\":%d,"
+                      "\"tx/mode\":%d,\"tx/dist\":%.4f}}",
+                      std::chrono::duration<double>(frame.timestamp.time_since_epoch()).count(),
+                      miss_mm, miss_med, miss_max, gimbal_err_deg, aim_ms, command.shoot ? 1 : 0,
+                      mode, command.distance);
         plotter.send(json);
 
         for (const auto &armor : armors) // 绿框：本帧检测且解算成功
@@ -126,8 +127,9 @@ int main(int argc, char *argv[])
                               vision::color_hit);
         }
 
-        cv::putText(frame.img, cv::format("miss %6.1f mm  err %5.2f deg  d %.2f m", miss_mm,
-                                          err_deg, command.distance),
+        cv::putText(frame.img,
+                    cv::format("miss %6.1f mm  gimbal err %5.2f deg  d %.2f m", miss_mm,
+                               gimbal_err_deg, command.distance),
                     cv::Point(10, 30), cv::FONT_HERSHEY_SIMPLEX, 0.7, vision::color_text, 2);
         cv::putText(frame.img,
                     cv::format("aim %4.0f ms  gate %s  TX mode %d", aim_ms,

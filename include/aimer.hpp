@@ -6,6 +6,7 @@
 
 #include <Eigen/Core>
 
+#include "angle.hpp"
 #include "command.hpp"
 #include "target.hpp"
 
@@ -26,18 +27,15 @@ class Aimer
     Eigen::Vector3d aim_point(const Command &command) const;
 
   private:
-    Eigen::Vector3d pitch_origin(double yaw) const;
-    Eigen::Vector3d from_pitch(const Eigen::Vector3d &point) const;
-    double muzzle_range(const Eigen::Vector3d &point) const;
-    bool aimed_at(
-        const Command &command, double gimbal_yaw, double gimbal_pitch, double &miss) const;
-    Eigen::Vector3d pitch_axis_;  // 小 yaw 零位时的 pitch 轴位置，m
-    double barrel_length_;        // pitch 轴沿枪管到枪口，m
+    BarrelGeometry barrel_;
+    bool aimed_at(const Command &command, double gimbal_yaw, double gimbal_pitch,
+                  double &miss) const;
 
     Command solve(const Target &target, double bullet_speed) const;
-    // 返回世界系重力修正后的预瞄点，flight 返回收敛后的飞行时间，s 为目标模型时间平移
-    Eigen::Vector3d ballistic_aim(
-        const Target &target, double bullet_speed, double s, int plate, double &flight) const;
+    double estimate_flight(const Target &target, double bullet_speed, double s, int plate) const;
+    // 返回重力修正后的云台角和枪口距离，flight 返回收敛后的飞行时间，s 为目标模型时间平移
+    BarrelGeometry::Solution ballistic_aim(const Target &target, double bullet_speed, double s,
+                                           int plate, double &flight) const;
     int best_plate(const Target &target, double t) const; // t 时刻最正面朝向相机的板
 
     double gravity_;          // 重力加速度，m/s²，方向竖直向下

@@ -23,12 +23,6 @@ std::vector<cv::Point3d> model_points(const YAML::Node &yaml)
     return {{-x, -y, 0}, {x, -y, 0}, {x, y, 0}, {-x, y, 0}};
 }
 
-Eigen::Vector3d offset_m(const YAML::Node &node)
-{
-    const auto v = node.as<std::array<double, 3>>();
-    return Eigen::Vector3d(v[0], v[1], v[2]) / 1000.0;
-}
-
 } // namespace
 
 namespace vision
@@ -52,25 +46,18 @@ Solver::Solver(const std::string &config_path)
           std::isfinite(max_error_)))
         throw std::invalid_argument("角点标准差和重投影误差上限必须为正且有限");
 
-    // 手眼：先绕光轴 roll，再绕 +x 抬头 pitch，最后绕 +y 偏右 yaw
-    const double yaw = yaml["handeye_yaw_deg"].as<double>() * deg2rad;
-    const double pitch = yaml["handeye_pitch_deg"].as<double>() * deg2rad;
-    const double roll = yaml["handeye_roll_deg"].as<double>() * deg2rad;
-    R_camera2gimbal_ = Eigen::AngleAxisd(yaw, Eigen::Vector3d::UnitY()) *
-                       Eigen::AngleAxisd(pitch, Eigen::Vector3d::UnitX()) *
-                       Eigen::AngleAxisd(roll, Eigen::Vector3d::UnitZ());
-    t_camera2gimbal_ = offset_m(yaml["handeye_offset_mm"]);
-    t_pitch_axis_ = offset_m(yaml["pitch_axis_offset_mm"]);
+    camera_to_pitch_ =
+        camera_to_pitch(yaml["handeye_yaw_deg"].as<double>() * deg2rad,
+                        yaml["handeye_pitch_deg"].as<double>() * deg2rad,
+                        yaml["handeye_roll_deg"].as<double>() * deg2rad,
+                        offset_m(yaml["handeye_offset_mm"].as<std::array<double, 3>>()));
+    pitch_axis_ = offset_m(yaml["pitch_axis_offset_mm"].as<std::array<double, 3>>());
     set_attitude(0, 0);
 }
 
 void Solver::set_attitude(double yaw, double pitch)
 {
-    // 两轴异面偏置只随外关节转。一次合成，全帧正反投影共用
-    const Eigen::AngleAxisd outer(yaw, Eigen::Vector3d::UnitY());
-    const Eigen::AngleAxisd inner(pitch, Eigen::Vector3d::UnitX());
-    camera_to_world_.linear() = outer * inner * R_camera2gimbal_;
-    camera_to_world_.translation() = outer * (inner * t_camera2gimbal_ + t_pitch_axis_);
+    camera_to_world_ = pitch_to_world(yaw, pitch, pitch_axis_) * camera_to_pitch_;
 }
 
 // 两支各自拟合后才用标称倾角消歧。用较好解的残差估计噪声，上限为配置值。

@@ -124,6 +124,12 @@ if(BUILD_TESTING)
   target_link_libraries(omni_serial_test PRIVATE gimbal yaml-cpp Threads::Threads)
   add_test(NAME omni_serial COMMAND omni_serial_test ${CMAKE_SOURCE_DIR}/configs/auto_aim.yaml)
 
+  add_executable(barrel_test test/geometry/barrel_test.cpp)
+  target_link_libraries(barrel_test PRIVATE aimer yaml-cpp)
+  add_test(NAME barrel COMMAND barrel_test
+    ${CMAKE_SOURCE_DIR}/configs/auto_aim.yaml ${CMAKE_SOURCE_DIR}/configs/geometry_test.yaml
+    ${CMAKE_CURRENT_BINARY_DIR}/barrel_test.yaml)
+
   add_executable(yaw_frame_test test/geometry/yaw_frame_test.cpp)
   target_link_libraries(yaw_frame_test PRIVATE solver tracker aimer yaml-cpp)
   add_test(NAME yaw_frame COMMAND yaw_frame_test
