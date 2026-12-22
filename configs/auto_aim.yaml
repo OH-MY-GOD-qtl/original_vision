@@ -75,15 +75,8 @@ barrel_angles_deg: [0.0, 0.0] # 枪管中心线相对云台前向的 [yaw, pitch
 barrel_offset_mm: [0.0, 0.0]  # 枪管中心线与 z=0 平面交点的 [x, y]，mm，向右、向下为正
 
 # ---- 跟踪 ----
-armor_radius: 200.0               # 两组半径的共同初值，mm
-armor_radius_tolerance: 150.0     # 半径相对初值的最大偏差，mm
-track_geometry_sigma_mm: 80.0     # 两组半径与高度差的初始标准差，mm
-track_max_dy_mm: 150.0            # 两组板的高度差绝对值上限，mm
-track_max_distance_mm: 180.0      # 横向及低噪声下的基础距离门限，mm
-track_max_depth_mm: 450.0         # 按解算深度方差放宽后的视线方向门限上限，mm
-track_max_nis: 13.28              # 四维创新平方马氏距离上限
-track_max_angle_deg: 35.0         # 法线偏航残差上限，必须小于板间夹角的一半
-track_confirm_frames: 3           # 建轨连续命中的帧数，同帧多板只计一次
+
+# -- 运动模型 --
 track_motion_model: cv           # cv 匀速，adaptive 自适应，ca 匀加速，imm 两模型交互
 track_jerk_noise: 100.0          # CA 三轴白噪声加加速度谱密度，m²/s⁵
 track_angular_jerk_noise: 10.0   # CA 角加加速度谱密度，rad²/s⁵
@@ -91,13 +84,31 @@ track_cv_to_ca: 1.0              # IMM 从 CV 到 CA 的转移率，1/s
 track_ca_to_cv: 3.0              # IMM 从 CA 到 CV 的转移率，1/s
 track_adaptive_tau_ms: 60.0      # 过程噪声倍率的平滑时间常数
 track_adaptive_max_scale: 3.0    # 只允许放大至此倍率
+
+# -- 整车几何参数 --
+armor_radius: 220.0               # 两组半径的共同初值，mm
+armor_radius_tolerance: 150.0     # 半径相对初值的最大偏差，mm
+track_geometry_sigma_mm: 80.0     # 两组半径与高度差的初始标准差，mm
+track_max_dy_mm: 150.0            # 两组板的高度差绝对值上限，mm
+
+# -- 过程噪声 Q --
 track_process_noise: 20.0         # 三轴白噪声加速度谱密度，m²/s³
+track_rotation_noise: 1.0         # 白噪声角加速度谱密度，rad²/s³
+
+# -- 观测噪声 R --
 track_lateral_noise: 0.01        # 垂直视线的每轴额外方差，m²，待静止单板实测
 track_depth_noise: 0.01          # 沿光心到板心方向的额外方差，m²，待静止单板实测
 track_yaw_noise: 0.01             # 板面角度额外噪声方差，rad²（0.01 约等于 5.7°）
-track_rotation_noise: 1.0         # 白噪声角加速度谱密度，rad²/s³
-track_max_lost_ms: 120.0          # 连续丢失多久后放弃，ms
 
+# -- 数据关联门限 --
+track_max_distance_mm: 180.0      # 横向及低噪声下的基础距离门限，mm
+track_max_depth_mm: 450.0         # 按解算深度方差放宽后的视线方向门限上限，mm
+track_max_nis: 13.28              # 四维创新平方马氏距离上限
+track_max_angle_deg: 35.0         # 法线偏航残差上限，必须小于板间夹角的一半
+
+# -- 状态机和可信度 --
+track_confirm_frames: 3           # 建轨连续命中的帧数，同帧多板只计一次
+track_max_lost_ms: 120.0          # 连续丢失多久后放弃，ms
 track_reconfirm_ms: 80.0         # 上次有效观测距今超过此值，匹配后保留估计但重新确认
 track_reconfirm_nis: 9.49        # 临时丢失后创新大于此值，也重新确认
 track_geometry_ready_mm: 30.0    # 两个半径与高度差标准差都低于此值，几何可信
