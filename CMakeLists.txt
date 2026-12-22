@@ -100,7 +100,7 @@ set_target_properties(auto_aim_test PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARC
 
 # 开火门真机工具：miss / aim_ms / shoot 上屏，仅下发跟随指令
 add_executable(aimer_test test/aimer/aimer_test.cpp)
-target_link_libraries(aimer_test PRIVATE camera detector solver tracker aimer gimbal plotter viz)
+target_link_libraries(aimer_test PRIVATE camera detector solver tracker aimer gimbal plotter viz statistics)
 set_target_properties(aimer_test PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARCH}")
 
 add_subdirectory(calibration)
@@ -109,6 +109,10 @@ add_subdirectory(apps)
 # 离线回归，不需要相机与串口
 include(CTest)
 if(BUILD_TESTING)
+  add_executable(tools_test test/tools/tools_test.cpp)
+  target_link_libraries(tools_test PRIVATE statistics)
+  add_test(NAME tools COMMAND tools_test)
+
   add_executable(chessboard_test test/calibration/chessboard_test.cpp)
   target_include_directories(chessboard_test PRIVATE calibration/camera)
   target_link_libraries(chessboard_test PRIVATE ${OpenCV_LIBS})
@@ -143,7 +147,7 @@ if(BUILD_TESTING)
   add_test(NAME tracker_regression COMMAND tracker_regression_test ${CMAKE_SOURCE_DIR}/configs/auto_aim.yaml)
 
   add_executable(tracker_motion_test test/tracker/tracker_motion_test.cpp)
-  target_link_libraries(tracker_motion_test PRIVATE tracker)
+  target_link_libraries(tracker_motion_test PRIVATE tracker statistics)
   add_test(NAME tracker_motion COMMAND tracker_motion_test ${CMAKE_SOURCE_DIR}/configs/auto_aim.yaml)
 
   add_test(NAME tracker_models COMMAND ${CMAKE_COMMAND}
@@ -152,7 +156,7 @@ if(BUILD_TESTING)
 
   add_executable(geometry_test test/geometry/geometry_test.cpp)
   target_include_directories(geometry_test PRIVATE calibration/tracker)
-  target_link_libraries(geometry_test PRIVATE detector solver tracker yaml-cpp)
+  target_link_libraries(geometry_test PRIVATE detector solver tracker yaml-cpp statistics)
   add_test(NAME geometry COMMAND geometry_test
     ${CMAKE_SOURCE_DIR}/configs/auto_aim.yaml ${CMAKE_SOURCE_DIR}/configs/geometry_test.yaml)
 endif()

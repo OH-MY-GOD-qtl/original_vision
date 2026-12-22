@@ -14,7 +14,7 @@ target_link_libraries(burst_capture PRIVATE camera)
 set_target_properties(burst_capture PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARCH}")
 
 add_executable(timestamp_check camera/timestamp_check.cpp)
-target_link_libraries(timestamp_check PRIVATE camera yaml-cpp)
+target_link_libraries(timestamp_check PRIVATE camera yaml-cpp statistics)
 set_target_properties(timestamp_check PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARCH}")
 
 add_executable(detector_tuning detector/detector_tuning.cpp)

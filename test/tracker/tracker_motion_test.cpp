@@ -5,8 +5,10 @@
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 #include "tracker.hpp"
+#include "tools/statistics.hpp"
 
 namespace
 {
@@ -103,10 +105,10 @@ void replay(const std::string &config, const Motion &motion)
     const double lead = std::sqrt(lead_sq / count);
     const double plate = std::sqrt(plate_sq / count);
     const double future_plate = std::sqrt(future_sq / count);
-    std::sort(innovations.begin(), innovations.end());
+    const double nis95 = percentile(std::move(innovations), 95);
     std::printf("plate %.2f mm, +150ms %.2f mm, startup %.2f mm, settled %d ms, NIS P95 %.3f ",
                 plate * 1000, future_plate * 1000, std::sqrt(startup_sq / 250) * 1000,
-                settled_ms, innovations[count * 95 / 100]);
+                settled_ms, nis95);
     std::printf(
         "%-10s center %.2f mm (peak %.2f)  v %.3f m/s  150ms center %.2f mm  stop %.2f mm\n",
         motion.name, pos * 1000, peak * 1000, vel, lead * 1000, stop_peak * 1000);

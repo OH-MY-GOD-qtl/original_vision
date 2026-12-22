@@ -1,12 +1,12 @@
-#include <chrono>
+// 真机取流并显示帧率，按 q 退出
 #include <cstdio>
 #include <exception>
 
 #include <opencv2/highgui.hpp>
 
 #include "camera2.hpp"
+#include "tools/timing.hpp"
 
-// 真机取流并显示帧率，按 q 退出
 int main(int argc, char *argv[])
 try
 {
@@ -26,9 +26,9 @@ try
     do
     {
         camera.read(frame);
-        const std::chrono::duration<double> dt = frame.timestamp - last;
+        const double fps = vision::frame_rate(last, frame.timestamp);
         last = frame.timestamp;
-        std::printf("%.2f fps\n", 1 / dt.count());
+        std::printf("%.2f fps\n", fps);
         cv::imshow(window, frame.img);
     } while (cv::waitKey(1) != 'q');
     return 0;

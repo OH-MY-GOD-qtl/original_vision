@@ -7,6 +7,7 @@
 
 #include "camera.hpp"
 #include "detector.hpp"
+#include "tools/timing.hpp"
 
 int main(int, char *argv[])
 {
@@ -34,7 +35,7 @@ int main(int, char *argv[])
         for (int i = 0; i < n; ++i)
             detector.detect(img);
         const auto t1 = std::chrono::steady_clock::now();
-        const double ms = std::chrono::duration<double, std::milli>(t1 - t0).count() / n;
+        const double ms = vision::elapsed_ms(t0, t1) / n;
         std::printf("threads=%2d  %6.3f ms/帧\n", threads, ms);
         if (ms < best_ms)
         {

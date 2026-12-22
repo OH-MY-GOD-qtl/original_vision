@@ -24,6 +24,7 @@
 #include "tools/plotter.hpp"
 #include "solver.hpp"
 #include "tracker.hpp"
+#include "tools/timing.hpp"
 #include "tools/viz.hpp"
 
 namespace
@@ -73,9 +74,8 @@ void capture(Camera &camera, vision::Detector &detector, Shared &shared, Side si
         view.armors = detector.detect(frame.img);
         view.frame.timestamp = frame.timestamp;
         view.frame.img = std::move(frame.img);
-        const std::chrono::duration<double> elapsed = frame.timestamp - latest.frame.timestamp;
-        if (elapsed.count() > 0 && latest.frame.timestamp != Time{})
-            view.fps = 1.0 / elapsed.count();
+        if (latest.frame.timestamp != Time{})
+            view.fps = vision::frame_rate(latest.frame.timestamp, frame.timestamp);
         // 单帧有框立即抢占，不等 PnP 或窗口刷新。无框时等 Tracker 确认是否 TempLost。
         if (side == Side::Front && !view.armors.empty())
         {
@@ -119,7 +119,7 @@ double age_ms(const View &view, Time now)
 {
     if (view.frame.timestamp == Time{})
         return -1;
-    return std::chrono::duration<double, std::milli>(now - view.frame.timestamp).count();
+    return vision::elapsed_ms(view.frame.timestamp, now);
 }
 
 void draw(cv::Mat panel, const View &view, const char *name, Time now, bool fresh)
@@ -168,7 +168,7 @@ void publish(vision::Plotter &plotter, Time now, const View &front, const View &
         R"("omni/turn_state":%d,"omni/task_id":%u,"omni/turn_angle_deg":%.2f,)"
         R"("omni/turn_elapsed_ms":%lld,"omni/cooldown_ms":%lld,"omni/turn_requests":%u,)"
         R"("omni/front_interrupts":%u,"omni/turn_completed":%u,"omni/turn_timeouts":%u}})",
-        std::chrono::duration<double>(now.time_since_epoch()).count(), rx.opened, rx.opened,
+        vision::timestamp_s(now), rx.opened, rx.opened,
         rx.valid, rx.age_ms, rx.yaw * rad2deg, rx.pitch * rad2deg, rx.yaw_vel * rad2deg,
         rx.pitch_vel * rad2deg, rx.bullet_speed, a.gap_ms, front_ok && a.usable, a.yaw * rad2deg,
         a.pitch * rad2deg, front_ok, front_ok ? front.fps : 0, age_ms(front, now),

@@ -102,15 +102,16 @@ trtexec --onnx=assets/yolo/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx \
 
 #### 离线回归
 
-编译时启用 `BUILD_TESTING=ON`。下列 10 项由 CTest 运行，按需传入配置路径，无需相机、电控串口或推理引擎。单独运行时，把示例中的 `tracker_models` 换成表中任一 CTest 名称。
+编译时启用 `BUILD_TESTING=ON`。下列 11 项由 CTest 运行，按需传入配置路径，无需相机、电控串口或推理引擎。单独运行时，把示例中的 `tracker_models` 换成表中任一 CTest 名称。
 
 ```bash
-(cd build && ctest --output-on-failure)       # 全部 10 项回归
+(cd build && ctest --output-on-failure)       # 全部 11 项回归
 (cd build && ctest -V -R '^tracker_models$')  # 单独对照四种运动模型
 ```
 
 | CTest 名称 | 测试文件 | 验证内容 |
 |---|---|---|
+| `tools` | [tools_test.cpp](test/tools/tools_test.cpp) | 单调时钟单位、帧率、分位数边界和采样顺序 |
 | `chessboard` | [chessboard_test.cpp](test/calibration/chessboard_test.cpp) | 固定 11×8 内角点的暗光棋盘、框选范围读写、预览与采样的原图坐标 |
 | `geometry` | [geometry_test.cpp](test/geometry/geometry_test.cpp) | 两轴与相机外参变换、灯条精修、六自由度位姿、异常观测、协方差与带噪跟踪 |
 | `yaw_frame` | [yaw_frame_test.cpp](test/geometry/yaw_frame_test.cpp) | 双 yaw 坐标变换、相对角速度及大 yaw 接管时的保持与回摆。两轴同轴和接管条件均为仿真假设 |
@@ -251,6 +252,8 @@ Camera → Frame → Detector → Armor[] → Solver → Tracker → Target → 
 |---|---|---|
 | [tools/plotter.hpp](include/tools/plotter.hpp) | 向本机 PlotJuggler 推送 UDP JSON | `plotter` |
 | [tools/viz.hpp](include/tools/viz.hpp) | 绘制四边形、统一配色与跟踪状态标签、判断标记是否可显示 | `viz` |
+| [tools/timing.hpp](include/tools/timing.hpp) | 单调时钟的秒与毫秒时间戳、毫秒差和相邻曝光中点的帧率，重复或倒序时帧率记为 0 | 仅头文件 |
+| [tools/statistics.hpp](include/tools/statistics.hpp) | `sample_summary` 返回最小值、上中位数和最大值，`percentile` 计算整数百分位数 | `statistics` |
 
 灯条精修和位姿拟合分别由 `detector` 和 `solver` 维护。独立标定程序保留在 [calibration/](calibration/)。
 

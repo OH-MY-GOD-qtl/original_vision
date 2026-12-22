@@ -7,18 +7,8 @@
 
 #include "camera.hpp"
 #include "detector.hpp"
+#include "tools/timing.hpp"
 #include "tools/viz.hpp"
-
-namespace
-{
-
-// 两个时刻之间的毫秒数
-double ms(std::chrono::steady_clock::time_point a, std::chrono::steady_clock::time_point b)
-{
-    return std::chrono::duration<double, std::milli>(b - a).count();
-}
-
-} // namespace
 
 int main(int, char *argv[])
 {
@@ -42,7 +32,7 @@ int main(int, char *argv[])
         for (const auto &armor : armors)
             vision::draw_quad(frame.img, armor.corners, vision::color_detected);
 
-        std::printf("%zu armors  detect %.2f ms\n", armors.size(), ms(t0, t1));
+        std::printf("%zu armors  detect %.2f ms\n", armors.size(), vision::elapsed_ms(t0, t1));
 
         cv::imshow("detector_test", frame.img);
         if (cv::waitKey(1) == 'q')

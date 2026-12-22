@@ -1,11 +1,9 @@
 // 开火门真机工具：miss / on_target / shoot 上屏并推 PlotJuggler，下发跟随指令，按 q 退出
 // 量 fire_miss_mm 看这一屏：近 100 帧中位数是稳态偏差，最大值是对准瞬间的抖动
 // 云台姿态靠串口回传，无回传时用零姿态，miss 仅供模拟
-#include <algorithm>
-#include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <string>
-#include <utility>
 #include <vector>
 
 #include <opencv2/core.hpp>
@@ -20,6 +18,8 @@
 #include "tools/plotter.hpp"
 #include "solver.hpp"
 #include "tracker.hpp"
+#include "tools/statistics.hpp"
+#include "tools/timing.hpp"
 #include "tools/viz.hpp"
 
 namespace
@@ -27,15 +27,6 @@ namespace
 
 using vision::rad2deg;         // 上屏才转度
 constexpr size_t window = 100; // miss 滑动窗口，165fps 下约 0.6 秒
-
-// 近段最大值与中位数，两数就能看出稳态偏差和抖动
-std::pair<double, double> max_and_median(std::vector<double> v)
-{
-    if (v.empty())
-        return {0.0, 0.0}; // 还没见过目标
-    std::sort(v.begin(), v.end());
-    return {v.back(), v[v.size() / 2]};
-}
 
 } // namespace
 
@@ -86,7 +77,8 @@ int main(int argc, char *argv[])
             if (misses.size() > window)
                 misses.erase(misses.begin());
         }
-        const auto [miss_max, miss_med] = max_and_median(misses);
+        const auto summary =
+            misses.empty() ? vision::SampleSummary{} : vision::sample_summary(misses);
 
         const double miss_mm = command.miss * 1000.0;
         const auto actual = vision::direction_of(gimbal.yaw(), gimbal.pitch());
@@ -109,8 +101,8 @@ int main(int argc, char *argv[])
                       "\"fire/miss_mm\":%.2f,\"fire/miss_med_mm\":%.2f,\"fire/miss_max_mm\":%.2f,"
                       "\"fire/gimbal_err_deg\":%.3f,\"fire/aim_ms\":%.1f,\"fire/shoot\":%d,"
                       "\"tx/mode\":%d,\"tx/dist\":%.4f}}",
-                      std::chrono::duration<double>(frame.timestamp.time_since_epoch()).count(),
-                      miss_mm, miss_med, miss_max, gimbal_err_deg, aim_ms, command.shoot ? 1 : 0,
+                      vision::timestamp_s(frame.timestamp),
+                      miss_mm, summary.median, summary.max, gimbal_err_deg, aim_ms, command.shoot ? 1 : 0,
                       mode, command.distance);
         plotter.send(json);
 
@@ -136,8 +128,8 @@ int main(int argc, char *argv[])
                                command.shoot ? "open" : "closed", mode),
                     cv::Point(10, 60), cv::FONT_HERSHEY_SIMPLEX, 0.7, vision::color_text, 2);
         cv::putText(frame.img,
-                    cv::format("last %zu: med %.1f  max %.1f mm", misses.size(), miss_med,
-                               miss_max),
+                    cv::format("last %zu: med %.1f  max %.1f mm", misses.size(), summary.median,
+                               summary.max),
                     cv::Point(10, 90), cv::FONT_HERSHEY_SIMPLEX, 0.7, vision::color_text, 2);
 
         cv::imshow("aimer_test", frame.img);

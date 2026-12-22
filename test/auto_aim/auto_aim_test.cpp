@@ -1,6 +1,5 @@
 // 真机全链路可视化：绿框检测 / 深绿框滤波后位置 / 红框红点击打位置
 // 同时把数据推到 PlotJuggler（UDP JSON），默认收发，--offline 跳过串口，按 q 退出
-#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -17,6 +16,7 @@
 #include "tools/plotter.hpp"
 #include "solver.hpp"
 #include "tracker.hpp"
+#include "tools/timing.hpp"
 #include "tools/viz.hpp"
 
 namespace
@@ -52,7 +52,7 @@ int main(int argc, char *argv[])
     while (true)
     {
         camera.read(frame);
-        const double dt = std::chrono::duration<double>(frame.timestamp - last).count();
+        const double fps = vision::frame_rate(last, frame.timestamp);
         last = frame.timestamp;
 
         gimbal.read();
@@ -99,8 +99,7 @@ int main(int argc, char *argv[])
         const int mode = vision::Gimbal::mode_of(command);
         const char *state = tracked ? vision::track_label(tracked->state)
                                     : (command.control ? "hold" : "return");
-        const double time_s =
-            std::chrono::duration<double>(frame.timestamp.time_since_epoch()).count();
+        const double time_s = vision::timestamp_s(frame.timestamp);
 
         const auto &stats = tracker.stats();
         const bool dual = measured && measured->has_alternative;
@@ -144,7 +143,7 @@ int main(int argc, char *argv[])
             "\"gimbal/yaw_vel_deg\":%.3f,\"gimbal/pitch_vel_deg\":%.3f,"
             "\"err/yaw_deg\":%.3f,\"err/pitch_deg\":%.3f,"
             "\"gimbal/bullet_speed\":%.2f}}",
-            time_s, 1 / dt, armors.size(), measured ? 1 : 0,
+            time_s, fps, armors.size(), measured ? 1 : 0,
             measured ? measured->max_error : 0.0, dual ? 1 : 0,
             dual ? std::abs(measured->cost - measured->alternative.cost) : 0.0, depth_sigma,
             measured ? std::sqrt(measured->covariance(3, 3)) * rad2deg : 0.0,

@@ -6,6 +6,7 @@
 #include <limits>
 #include <random>
 #include <stdexcept>
+#include <utility>
 
 #include <Eigen/Cholesky>
 #include <opencv2/imgproc.hpp>
@@ -16,6 +17,7 @@
 #include "detector.hpp"
 #include "solver.hpp"
 #include "tracker.hpp"
+#include "tools/statistics.hpp"
 
 namespace
 {
@@ -174,12 +176,14 @@ void check_noisy_pose(vision::Solver &solver, double pitch, double roll)
         positions.push_back((armor.xyz - xyz).norm());
     }
     check(angles.size() >= 980, "有效样本过少");
-    for (auto *samples : {&angles, &pitches, &rolls, &positions})
-        std::sort(samples->begin(), samples->end());
-    const size_t k = angles.size() * 9 / 10;
+    const auto count = angles.size();
+    const double yaw90 = vision::percentile(std::move(angles), 90);
+    const double pitch90 = vision::percentile(std::move(pitches), 90);
+    const double roll90 = vision::percentile(std::move(rolls), 90);
+    const double position90 = vision::percentile(std::move(positions), 90);
     std::printf("5m 30/%g/%gdeg 0.5px 有效 %zu/1000，P90 Y/P/R %.2f/%.2f/%.2fdeg %.3fm\n",
-                pitch, roll, angles.size(), angles[k], pitches[k], rolls[k], positions[k]);
-    check(angles[k] < 7 && pitches[k] < 7 && rolls[k] < 3 && positions[k] < 0.23,
+                pitch, roll, count, yaw90, pitch90, roll90, position90);
+    check(yaw90 < 7 && pitch90 < 7 && roll90 < 3 && position90 < 0.23,
           "带噪样本误差过大");
 }
 
@@ -301,14 +305,10 @@ void check_noisy_track(vision::Solver &solver, const std::string &path, double s
             baseline += !reference || reference->state == vision::TrackState::TempLost;
         }
         check(raw.size() >= 980 && filtered.size() >= 980, "带噪板解算或跟踪中断");
-        const auto p99 = [](std::vector<double> &values)
-        {
-            std::sort(values.begin(), values.end());
-            return values[values.size() * 99 / 100];
-        };
-        const double yaw99 = p99(filtered);
+        const double raw99 = vision::percentile(std::move(raw), 99);
+        const double yaw99 = vision::percentile(std::move(filtered), 99);
         std::printf("%.0fm raw yaw>35° %d, P99 raw %.2f° tracked %.2f°, alt %d, lost %d -> %d/1000\n",
-                    z, raw_errors, p99(raw), yaw99, alternate, baseline, lost);
+                    z, raw_errors, raw99, yaw99, alternate, baseline, lost);
         check(yaw99 < 8 && lost <= baseline && lost < 50, "双解关联引入跳变或增加丢失");
         if (z == 3)
             check(lost < 10 && alternate > 0, "时序消歧未恢复近距离观测");
