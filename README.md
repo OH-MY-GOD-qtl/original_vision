@@ -31,29 +31,41 @@ trtexec --onnx=assets/yolo/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx \
 
 ### 绑定电控串口
 
-当前 [总配置](configs/auto_aim.yaml) 的 `com_port` 为 `/dev/ttyACM0`。重启或插拔 USB 后，串口编号可能变化。建议在部署机上用 udev 为电控创建固定链接 `/dev/gimbal`。使用 `--offline` 时可跳过此节。
+电控当前对应 `/dev/ttyACM0`。用 udev 按设备 ID 创建固定链接 `/dev/gimbal`，重启或重新插拔后，即使串口编号变化，程序仍可通过该链接访问电控。使用 `--offline` 时可跳过此节。
 
-1. 插拔电控，确认对应的设备名。以下以 `/dev/ttyACM0` 为例。若当前用户没有串口读写权限，执行 `sudo usermod -aG dialout "$USER"` 后注销并重新登录。
+1. 将当前用户加入 `dialout` 组，注销并重新登录后生效。
 
    ```bash
-   ls /dev/ttyACM* /dev/ttyUSB* 2>/dev/null
-   udevadm info -a -n /dev/ttyACM0 | less
+   sudo usermod -aG dialout "$USER"
    ```
 
-2. 在输出中找到电控 USB 设备所在的父设备段，记下**同一段**的 `idVendor`、`idProduct` 和 `serial`。执行 `sudoedit /etc/udev/rules.d/99-gimbal.rules`，将下面三个示例值换成实测值，整条规则写在一行。若序列号缺失或重复，先确认能唯一识别电控，避免多台同型号设备共用链接。
+2. 读取电控的 USB 设备 ID。取输出中属于电控的同一组 `idVendor`、`idProduct` 和 `serial`，避免误用 USB 集线器的属性。
+
+   ```bash
+   udevadm info -a -n /dev/ttyACM0 | grep -E 'ATTRS[{](idVendor|idProduct|serial)[}]'
+   ```
+
+3. 执行 `sudoedit /etc/udev/rules.d/99-usb-serial.rules`，将下面的三个示例值替换为实测值，整条规则写在一行。
 
    ```udev
    SUBSYSTEM=="tty", ATTRS{idVendor}=="1234", ATTRS{idProduct}=="5678", ATTRS{serial}=="A1234567", SYMLINK+="gimbal"
    ```
 
-3. 执行 `sudo udevadm control --reload-rules`，重新插拔电控，再检查链接指向和当前用户的读写权限。
+4. 重新加载规则，触发电控串口的设备事件。
 
    ```bash
-   ls -l /dev/gimbal  # 示例：/dev/gimbal -> ttyACM0
+   sudo udevadm control --reload-rules
+   sudo udevadm trigger --settle --subsystem-match=tty --sysname-match=ttyACM0
+   ```
+
+5. 检查链接和读写权限。
+
+   ```bash
+   ls -l /dev/gimbal  # 预期指向 ttyACM0
    test -r /dev/gimbal && test -w /dev/gimbal && echo "串口可读写"
    ```
 
-4. 确认链接指向电控后，将 [configs/auto_aim.yaml](configs/auto_aim.yaml) 中原有的 `com_port` 改为 `com_port: "/dev/gimbal"`。
+6. 确认绑定成功后，将 [configs/auto_aim.yaml](configs/auto_aim.yaml) 中原有的 `com_port: "/dev/ttyACM0"` 改为 `com_port: "/dev/gimbal"`。
 
 ## 启动命令
 
