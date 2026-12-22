@@ -243,6 +243,19 @@ Camera → Frame → Detector → Armor[] → Solver → Tracker → Target → 
 
 延迟、角点噪声、解算门限与开火条件仍需实机验证。
 
+### 共用工具
+
+[工具实现](src/tools/) 与 [公开头文件](include/tools/) 按功能分开，调用方按需引用和链接。
+
+| 头文件 | 用途 | CMake 链接目标 |
+|---|---|---|
+| [tools/plotter.hpp](include/tools/plotter.hpp) | 向本机 PlotJuggler 推送 UDP JSON | `plotter` |
+| [tools/viz.hpp](include/tools/viz.hpp) | 绘制四边形、统一配色与跟踪状态标签、判断标记是否可显示 | `viz` |
+
+灯条精修和位姿拟合分别由 `detector` 和 `solver` 维护。独立标定程序保留在 [calibration/](calibration/)。
+
 ## 开发约定
 
-使用 C++17 和项目 [.clang-format](.clang-format)。每个核心模块对应同名静态库，从 `config_path` 读取参数。模块间通过 [include/](include/) 中的共享类型和几何函数交互，相机 SDK 头文件仅在 [camera.cpp](src/camera.cpp) 与 [camera2.cpp](src/camera2.cpp) 中引入。
+使用 C++17 和项目 [.clang-format](.clang-format)。每个核心模块对应同名静态库。模块间通过 [include/](include/) 中的共享类型和几何函数交互，相机 SDK 头文件仅在 [camera.cpp](src/camera.cpp) 与 [camera2.cpp](src/camera2.cpp) 中引入。
+
+- [omni_aim](apps/omni_aim.cpp) 等观察程序、测试和标定程序可按需使用共用工具。核心业务模块和生产入口 [auto_aim](apps/auto_aim.cpp) 不依赖绘图和 PlotJuggler 推送。

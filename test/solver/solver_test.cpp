@@ -14,7 +14,7 @@
 #include "detector.hpp"
 #include "../gimbal/serial_args.hpp"
 #include "solver.hpp"
-#include "viz.hpp"
+#include "tools/viz.hpp"
 
 namespace
 {

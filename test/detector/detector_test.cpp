@@ -7,7 +7,7 @@
 
 #include "camera.hpp"
 #include "detector.hpp"
-#include "viz.hpp"
+#include "tools/viz.hpp"
 
 namespace
 {

@@ -1,5 +1,6 @@
+// 离线几何回归：检查枪管外参的正反变换、无效解与可视化标记。
 #include "aimer.hpp"
-#include "viz.hpp"
+#include "tools/viz.hpp"
 
 #include <array>
 #include <cmath>

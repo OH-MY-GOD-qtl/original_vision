@@ -5,7 +5,7 @@
 namespace vision
 {
 
-// 把一行 JSON 打成一个 UDP 数据报发给 PlotJuggler，只在测试工具里用
+// 观察、测试和标定程序使用。每行 JSON 作为一个 UDP 数据报发送给本机 PlotJuggler。
 class Plotter
 {
   public:

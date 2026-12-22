@@ -17,10 +17,10 @@
 #include "camera.hpp"
 #include "detector.hpp"
 #include "../gimbal/serial_args.hpp"
-#include "plotter.hpp"
+#include "tools/plotter.hpp"
 #include "solver.hpp"
 #include "tracker.hpp"
-#include "viz.hpp"
+#include "tools/viz.hpp"
 
 namespace
 {

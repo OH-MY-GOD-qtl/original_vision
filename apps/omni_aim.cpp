@@ -14,16 +14,17 @@
 #include <vector>
 
 #include <opencv2/highgui.hpp>
+#include <opencv2/imgproc.hpp>
 
 #include "camera.hpp"
 #include "camera2.hpp"
 #include "detector.hpp"
 #include "omni_controller.hpp"
 #include "omni_serial.hpp"
-#include "plotter.hpp"
+#include "tools/plotter.hpp"
 #include "solver.hpp"
 #include "tracker.hpp"
-#include "viz.hpp"
+#include "tools/viz.hpp"
 
 namespace
 {

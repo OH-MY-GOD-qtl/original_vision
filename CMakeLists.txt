@@ -66,9 +66,7 @@ target_link_libraries(yolo PUBLIC ${OpenCV_LIBS} Eigen3::Eigen
   PRIVATE ${NVINFER_LIBRARY} ${CUDART_LIBRARY})
 target_link_libraries(detector PRIVATE yolo)
 
-# PlotJuggler 推送：测试工具共用，不依赖 OpenCV
-add_library(plotter STATIC src/plotter.cpp)
-target_include_directories(plotter PUBLIC ${CMAKE_SOURCE_DIR}/include)
+add_subdirectory(src/tools)
 
 add_executable(camera_test test/camera/camera_test.cpp)
 target_link_libraries(camera_test PRIVATE camera)
@@ -79,30 +77,30 @@ target_link_libraries(camera2_test PRIVATE camera2)
 set_target_properties(camera2_test PROPERTIES BUILD_RPATH "${REALSENSE_SDK}/lib/${SDK_ARCH}")
 
 add_executable(detector_test test/detector/detector_test.cpp)
-target_link_libraries(detector_test PRIVATE camera detector)
+target_link_libraries(detector_test PRIVATE camera detector viz)
 set_target_properties(detector_test PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARCH}")
 
 add_executable(detector2_test test/detector/detector2_test.cpp)
-target_link_libraries(detector2_test PRIVATE camera2 detector)
+target_link_libraries(detector2_test PRIVATE camera2 detector viz)
 set_target_properties(detector2_test PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARCH}")
 
 add_executable(solver_test test/solver/solver_test.cpp)
-target_link_libraries(solver_test PRIVATE camera detector solver gimbal)
+target_link_libraries(solver_test PRIVATE camera detector solver gimbal viz)
 set_target_properties(solver_test PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARCH}")
 
 # 真机跟踪可视化
 add_executable(tracker_test test/tracker/tracker_test.cpp)
-target_link_libraries(tracker_test PRIVATE camera detector solver tracker aimer gimbal)
+target_link_libraries(tracker_test PRIVATE camera detector solver tracker aimer gimbal viz)
 set_target_properties(tracker_test PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARCH}")
 
 add_executable(auto_aim_test test/auto_aim/auto_aim_test.cpp)
 target_link_libraries(auto_aim_test PRIVATE camera detector solver tracker aimer gimbal
-                                                   plotter)
+                                            plotter viz)
 set_target_properties(auto_aim_test PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARCH}")
 
 # 开火门真机工具：miss / aim_ms / shoot 上屏，仅下发跟随指令
 add_executable(aimer_test test/aimer/aimer_test.cpp)
-target_link_libraries(aimer_test PRIVATE camera detector solver tracker aimer gimbal plotter)
+target_link_libraries(aimer_test PRIVATE camera detector solver tracker aimer gimbal plotter viz)
 set_target_properties(aimer_test PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARCH}")
 
 add_subdirectory(calibration)
@@ -130,7 +128,7 @@ if(BUILD_TESTING)
   add_test(NAME omni_serial COMMAND omni_serial_test ${CMAKE_SOURCE_DIR}/configs/auto_aim.yaml)
 
   add_executable(barrel_test test/geometry/barrel_test.cpp)
-  target_link_libraries(barrel_test PRIVATE aimer yaml-cpp)
+  target_link_libraries(barrel_test PRIVATE aimer yaml-cpp viz)
   add_test(NAME barrel COMMAND barrel_test
     ${CMAKE_SOURCE_DIR}/configs/auto_aim.yaml ${CMAKE_SOURCE_DIR}/configs/geometry_test.yaml
     ${CMAKE_CURRENT_BINARY_DIR}/barrel_test.yaml)
