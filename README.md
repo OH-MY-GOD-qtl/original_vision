@@ -102,10 +102,10 @@ trtexec --onnx=assets/yolo/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx \
 
 #### 离线回归
 
-编译时启用 `BUILD_TESTING=ON`。下列 11 项由 CTest 运行，按需传入配置路径，无需相机、电控串口或推理引擎。单独运行时，把示例中的 `tracker_models` 换成表中任一 CTest 名称。
+编译时启用 `BUILD_TESTING=ON`。下列 12 项由 CTest 运行，按需传入配置路径，无需相机、电控串口或推理引擎。单独运行时，把示例中的 `tracker_models` 换成表中任一 CTest 名称。
 
 ```bash
-(cd build && ctest --output-on-failure)       # 全部 11 项回归
+(cd build && ctest --output-on-failure)       # 全部 12 项回归
 (cd build && ctest -V -R '^tracker_models$')  # 单独对照四种运动模型
 ```
 
@@ -117,6 +117,7 @@ trtexec --onnx=assets/yolo/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx \
 | `yaw_frame` | [yaw_frame_test.cpp](test/geometry/yaw_frame_test.cpp) | 双 yaw 坐标变换、相对角速度及大 yaw 接管时的保持与回摆。两轴同轴和接管条件均为仿真假设 |
 | `barrel` | [barrel_test.cpp](test/geometry/barrel_test.cpp) | 零偏差、仅安装角、仅偏心及两者组合的正反变换，检查无效解与配置维度 |
 | `tracker_regression` | [tracker_regression_test.cpp](test/tracker/tracker_regression_test.cpp) | 世界系观测关联、换板、丢失重建、重新确认与连续对准计时 |
+| `prediction` | [prediction_test.cpp](test/motion/prediction_test.cpp) | 单独验证 CV、CA 的状态传播、交叉协方差和分步预测一致性 |
 | `tracker_motion` | [tracker_motion_test.cpp](test/tracker/tracker_motion_test.cpp) | 使用当前配置的运动模型回放启动、运动突变和目标交叉 |
 | `tracker_models` | [motion_models.cmake](test/tracker/motion_models.cmake) | 在构建目录生成配置副本，依次用 `cv`、`adaptive`、`ca`、`imm` 运行 `tracker_motion_test` |
 | `omni_view` | [omni_view_test.cpp](test/omni/omni_view_test.cpp) | 合成双路图像、帧龄、异步到帧和后视连续确认 |
@@ -201,6 +202,8 @@ Camera → Frame → Detector → Armor[] → Solver → Tracker → Target → 
 
 **目标旋转时，怎样在换板后保持轨迹连续？** [跟踪器](src/tracker.cpp) 用扩展卡尔曼滤波器（EKF）估计圆心位置、速度、相位、角速度、两组半径和高度差。四块板按 90° 固定编号，对向板等高、等半径。换板时沿用同一条圆心轨迹。只看到一块静止板时，圆心和半径无法唯一确定，估计依赖初值。
 
+[运动预测接口](include/motion/prediction.hpp) 使用同一份联合状态，保留平移、自转和几何之间的交叉协方差。[匀速 CV](src/motion/cv.cpp) 和 [匀加速 CA](src/motion/ca.cpp) 编译为只依赖 Eigen 的 `motion` 静态库。
+
 [运动模型](src/tracker_motion.cpp) 默认用交互多模型（`imm`），融合 11 维匀速（`cv`）和 15 维匀加速（`ca`）两支估计。也可单独运行任一分支，或使用自适应过程噪声（`adaptive`）。可用上方的 `tracker_models` 回归对比持续加速和急停时的预测误差。
 
 **同帧出现多块板或重复框，如何关联？** 单目深度误差通常大于横向误差，因此只沿视线按解算方差放宽距离门限。通过门限后，用归一化创新平方（NIS）剔除异常观测，再按 `NIS + log(det(S))` 选最低分，避免高不确定度候选仅因 NIS 偏小而胜出。这里 `S` 是创新协方差。每个框、每个板号每帧最多更新一次。
@@ -255,7 +258,7 @@ Camera → Frame → Detector → Armor[] → Solver → Tracker → Target → 
 | [tools/timing.hpp](include/tools/timing.hpp) | 单调时钟的秒与毫秒时间戳、毫秒差和相邻曝光中点的帧率，重复或倒序时帧率记为 0 | 仅头文件 |
 | [tools/statistics.hpp](include/tools/statistics.hpp) | `sample_summary` 返回最小值、上中位数和最大值，`percentile` 计算整数百分位数 | `statistics` |
 
-灯条精修和位姿拟合分别由 `detector` 和 `solver` 维护。独立标定程序保留在 [calibration/](calibration/)。
+灯条精修、位姿拟合、运动预测分别由 `detector`、`solver`、`motion` 维护。独立标定程序保留在 [calibration/](calibration/)。
 
 ## 开发约定
 

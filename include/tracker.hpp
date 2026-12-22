@@ -8,6 +8,7 @@
 #include <Eigen/Core>
 
 #include "armor.hpp"
+#include "motion/prediction.hpp"
 #include "target.hpp"
 
 namespace vision
@@ -43,42 +44,18 @@ class Tracker
   private:
     TrackStats stats_;
     using Time = std::chrono::steady_clock::time_point;
-    // [cx cy cz vx vy vz theta omega r0 r1 dy]
-    enum
-    {
-        Theta = 6,
-        Omega,
-        R0,
-        R1,
-        Dy,
-        N
-    };
-    using State = Eigen::Matrix<double, N, 1>;
-    using Covariance = Eigen::Matrix<double, N, N>;
-
-    // CV 只传播原 11 维。CA 另存 [ax, ay, az, α] 及其与原状态的交叉协方差。
-    using Cross = Eigen::Matrix<double, N, 4>;
-    struct Estimate
-    {
-        State x = State::Zero();
-        Covariance P = Covariance::Identity();
-        Eigen::Vector4d acceleration = Eigen::Vector4d::Zero();
-        Cross cross = Cross::Zero();
-        Eigen::Matrix4d variance = Eigen::Matrix4d::Zero();
-    };
+    using Estimate = motion::Estimate;
 
     struct Observation
     {
         Eigen::Vector4d residual;
-        Eigen::Matrix<double, 4, N> H;
+        Eigen::Matrix<double, 4, motion::StateSize> H;
         Eigen::Matrix4d R;
         Eigen::Matrix4d S;
     };
     Observation observe(const Estimate &estimate, const ArmorPose &armor, int i) const;
     bool correct(Estimate &estimate, const ArmorPose &armor, int i, double &log_likelihood) const;
     void start_motion();
-    void predict_cv(Estimate &estimate, double dt) const;
-    void predict_ca(Estimate &estimate, double dt) const;
     static Estimate mix(const Estimate &cv, const Estimate &ca, double weight);
     bool initialize(const std::vector<Armor> &armors);
     void anchor(const Armor &first);

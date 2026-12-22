@@ -75,16 +75,16 @@ Target Tracker::current() const
     target.quality.ca_weight = ca_weight_;
     target.center = x.head<3>();
     target.velocity = x.segment<3>(3);
-    target.theta = x(Theta);
-    target.omega = x(Omega);
-    target.radii = {x(R0), x(R1)};
-    target.dy = x(Dy);
+    target.theta = x(motion::Theta);
+    target.omega = x(motion::Omega);
+    target.radii = {x(motion::R0), x(motion::R1)};
+    target.dy = x(motion::Dy);
     target.state = state_;
     target.unseen_s = std::chrono::duration<double>(last_ - last_seen_).count();
     auto &quality = target.quality;
-    quality.radius_sigma = {std::sqrt(P(R0, R0)), std::sqrt(P(R1, R1))};
-    quality.dy_sigma = std::sqrt(P(Dy, Dy));
-    quality.omega_sigma = std::sqrt(P(Omega, Omega));
+    quality.radius_sigma = {std::sqrt(P(motion::R0, motion::R0)), std::sqrt(P(motion::R1, motion::R1))};
+    quality.dy_sigma = std::sqrt(P(motion::Dy, motion::Dy));
+    quality.omega_sigma = std::sqrt(P(motion::Omega, motion::Omega));
     quality.geometry_ready = quality.radius_sigma[0] < geometry_ready_sigma_ &&
                              quality.radius_sigma[1] < geometry_ready_sigma_ &&
                              quality.dy_sigma < geometry_ready_sigma_;
@@ -203,8 +203,8 @@ void Tracker::anchor(const Armor &first)
     estimate_ = {};
     auto &x = estimate_.x;
     auto &P = estimate_.P;
-    x(Theta) = first.yaw;
-    x(R0) = x(R1) = radius_;
+    x(motion::Theta) = first.yaw;
+    x(motion::R0) = x(motion::R1) = radius_;
     const double s = std::sin(first.yaw), c = std::cos(first.yaw);
     x.head<3>() = first.xyz - radius_ * Eigen::Vector3d(s, 0, c);
 
@@ -213,18 +213,18 @@ void Tracker::anchor(const Armor &first)
     P.setZero();
     const Eigen::Matrix4d R = noise(first);
     P.topLeftCorner<3, 3>() = R.topLeftCorner<3, 3>();
-    P.block<3, 1>(0, Theta) = R.topRightCorner<3, 1>();
-    P.block<1, 3>(Theta, 0) = R.bottomLeftCorner<1, 3>();
-    P(Theta, Theta) = R(3, 3);
+    P.block<3, 1>(0, motion::Theta) = R.topRightCorner<3, 1>();
+    P.block<1, 3>(motion::Theta, 0) = R.bottomLeftCorner<1, 3>();
+    P(motion::Theta, motion::Theta) = R(3, 3);
     P.diagonal().segment<3>(3).setConstant(100);
-    P(Omega, Omega) = 25;
-    P.diagonal().segment<3>(R0).setConstant(geometry_sigma_ * geometry_sigma_);
-    Covariance J = Covariance::Identity();
-    J(0, Theta) = -radius_ * c;
-    J(2, Theta) = radius_ * s;
-    J(0, R0) = -s;
-    J(2, R0) = -c;
-    J(1, Dy) = -Target::height_factor(0);
+    P(motion::Omega, motion::Omega) = 25;
+    P.diagonal().segment<3>(motion::R0).setConstant(geometry_sigma_ * geometry_sigma_);
+    motion::Covariance J = motion::Covariance::Identity();
+    J(0, motion::Theta) = -radius_ * c;
+    J(2, motion::Theta) = radius_ * s;
+    J(0, motion::R0) = -s;
+    J(2, motion::R0) = -c;
+    J(1, motion::Dy) = -Target::height_factor(0);
     P = J * P * J.transpose();
     start_motion();
 }
@@ -359,22 +359,23 @@ Tracker::Observation Tracker::observe(const Estimate &estimate, const ArmorPose 
 {
     const auto &x = estimate.x;
     const auto &P = estimate.P;
-    const double angle = x(Theta) + i * plate_spacing();
+    const double angle = x(motion::Theta) + i * plate_spacing();
     const double s = std::sin(angle), c = std::cos(angle);
-    const int radius = R0 + Target::group(i);
+    const int radius = motion::R0 + Target::group(i);
     Eigen::Vector4d residual;
     residual.head<3>() = armor.xyz - x.head<3>() -
-        Eigen::Vector3d(x(radius) * s, Target::height_factor(i) * x(Dy), x(radius) * c);
+        Eigen::Vector3d(x(radius) * s, Target::height_factor(i) * x(motion::Dy), x(radius) * c);
     residual(3) = std::remainder(armor.yaw - angle, 2 * pi);
 
-    Eigen::Matrix<double, 4, N> H = Eigen::Matrix<double, 4, N>::Zero();
+    Eigen::Matrix<double, 4, motion::StateSize> H;
+    H.setZero();
     H.block<3, 3>(0, 0).setIdentity();
-    H(0, Theta) = x(radius) * c;
-    H(2, Theta) = -x(radius) * s;
-    H(3, Theta) = 1.0;
+    H(0, motion::Theta) = x(radius) * c;
+    H(2, motion::Theta) = -x(radius) * s;
+    H(3, motion::Theta) = 1.0;
     H(0, radius) = s;
     H(2, radius) = c;
-    H(1, Dy) = Target::height_factor(i);
+    H(1, motion::Dy) = Target::height_factor(i);
 
     const Eigen::Matrix4d R = noise(armor);
     const Eigen::Matrix4d S = H * P * H.transpose() + R;
@@ -393,14 +394,15 @@ bool Tracker::correct(Estimate &estimate, const ArmorPose &armor, int i, double 
                              factor.vectorD().array().log().sum());
     if (!std::isfinite(log_likelihood))
         return false;
-    const Cross K = factor.solve(H * P).transpose();
-    const State next = x + K * residual;
-    if (!next.allFinite() || std::abs(next(R0) - radius_) > radius_tolerance_ ||
-        std::abs(next(R1) - radius_) > radius_tolerance_ || std::abs(next(Dy)) > max_dy_)
+    const motion::Cross K = factor.solve(H * P).transpose();
+    const motion::State next = x + K * residual;
+    if (!next.allFinite() || std::abs(next(motion::R0) - radius_) > radius_tolerance_ ||
+        std::abs(next(motion::R1) - radius_) > radius_tolerance_ ||
+        std::abs(next(motion::Dy)) > max_dy_)
         return false;
 
-    const Covariance A = Covariance::Identity() - K * H;
-    const Covariance posterior = A * P * A.transpose() + K * R * K.transpose();
+    const motion::Covariance A = motion::Covariance::Identity() - K * H;
+    const motion::Covariance posterior = A * P * A.transpose() + K * R * K.transpose();
     if (!posterior.allFinite())
         return false;
     if (model_ == Model::CA || model_ == Model::IMM)
@@ -409,7 +411,7 @@ bool Tracker::correct(Estimate &estimate, const ArmorPose &armor, int i, double 
         const Eigen::Matrix4d gain = factor.solve(H * estimate.cross).transpose();
         const Eigen::Vector4d acceleration = estimate.acceleration + gain * residual;
         const Eigen::Matrix4d variance = estimate.variance - gain * S * gain.transpose();
-        const Cross cross = A * estimate.cross;
+        const motion::Cross cross = A * estimate.cross;
         if (!acceleration.allFinite() || !variance.allFinite() || !cross.allFinite() ||
             (variance.diagonal().array() < 0).any())
             return false;

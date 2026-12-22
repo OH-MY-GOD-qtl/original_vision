@@ -53,6 +53,13 @@ foreach(module ${MODULES})
   target_link_libraries(${module} PUBLIC ${OpenCV_LIBS} Eigen3::Eigen PRIVATE yaml-cpp)
 endforeach()
 
+# 运动预测只依赖 Eigen，模型选择和多模型交互由 Tracker 管理。
+add_library(motion STATIC src/motion/cv.cpp src/motion/ca.cpp)
+target_include_directories(motion PUBLIC ${CMAKE_SOURCE_DIR}/include)
+target_link_libraries(motion PUBLIC Eigen3::Eigen)
+
+target_link_libraries(tracker PUBLIC motion)
+
 # 算法实现随所属模块编译，不额外暴露模块间依赖
 target_sources(detector PRIVATE src/lightbar_refine.cpp)
 target_sources(solver PRIVATE src/solver_fit.cpp)
@@ -145,6 +152,10 @@ if(BUILD_TESTING)
   add_executable(tracker_regression_test test/tracker/tracker_regression_test.cpp)
   target_link_libraries(tracker_regression_test PRIVATE tracker aimer yaml-cpp)
   add_test(NAME tracker_regression COMMAND tracker_regression_test ${CMAKE_SOURCE_DIR}/configs/auto_aim.yaml)
+
+  add_executable(prediction_test test/motion/prediction_test.cpp)
+  target_link_libraries(prediction_test PRIVATE motion)
+  add_test(NAME prediction COMMAND prediction_test)
 
   add_executable(tracker_motion_test test/tracker/tracker_motion_test.cpp)
   target_link_libraries(tracker_motion_test PRIVATE tracker statistics)
