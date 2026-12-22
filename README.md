@@ -19,9 +19,8 @@ cmake --build build -j 4
 
 - 开发机为 Windows + WSL（CUDA 13.3、TensorRT 11.2.1），部署机为 Jetson Orin（JetPack、CUDA 12.6、TensorRT 10.3）。
 - [相机 SDK](third_party/camera_sdk/) 已包含海康 MVS 和 RealSense 的 amd64、arm64 版本。非 root 使用 D435 时将 `third_party/camera_sdk/realsense/udev/*.rules` 安装到 `/etc/udev/rules.d/`，重新加载规则并重插设备。
-- 串口权限不足时执行 `sudo usermod -aG dialout "$USER"`，重新登录后生效。
 
-仅 `detector: model` 需要引擎。在目标机生成，换 GPU 架构、CUDA 或 TensorRT 版本后重建。Orin 上将 `trtexec` 换成 `/usr/src/tensorrt/bin/trtexec`。
+当前默认使用 `detector: model`，运行检测前需要生成引擎。在目标机生成，换 GPU 架构、CUDA 或 TensorRT 版本后重建。Orin 上将 `trtexec` 换成 `/usr/src/tensorrt/bin/trtexec`。
 
 ```bash
 trtexec --onnx=assets/yolo/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx \
@@ -30,11 +29,39 @@ trtexec --onnx=assets/yolo/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx \
 
 </details>
 
+### 绑定电控串口
+
+当前 [总配置](configs/auto_aim.yaml) 的 `com_port` 为 `/dev/ttyACM0`。重启或插拔 USB 后，串口编号可能变化。建议在部署机上用 udev 为电控创建固定链接 `/dev/gimbal`。使用 `--offline` 时可跳过此节。
+
+1. 插拔电控，确认对应的设备名。以下以 `/dev/ttyACM0` 为例。若当前用户没有串口读写权限，执行 `sudo usermod -aG dialout "$USER"` 后注销并重新登录。
+
+   ```bash
+   ls /dev/ttyACM* /dev/ttyUSB* 2>/dev/null
+   udevadm info -a -n /dev/ttyACM0 | less
+   ```
+
+2. 在输出中找到电控 USB 设备所在的父设备段，记下**同一段**的 `idVendor`、`idProduct` 和 `serial`。执行 `sudoedit /etc/udev/rules.d/99-gimbal.rules`，将下面三个示例值换成实测值，整条规则写在一行。若序列号缺失或重复，先确认能唯一识别电控，避免多台同型号设备共用链接。
+
+   ```udev
+   SUBSYSTEM=="tty", ATTRS{idVendor}=="1234", ATTRS{idProduct}=="5678", ATTRS{serial}=="A1234567", SYMLINK+="gimbal"
+   ```
+
+3. 执行 `sudo udevadm control --reload-rules`，重新插拔电控，再检查链接指向和当前用户的读写权限。
+
+   ```bash
+   ls -l /dev/gimbal  # 示例：/dev/gimbal -> ttyACM0
+   test -r /dev/gimbal && test -w /dev/gimbal && echo "串口可读写"
+   ```
+
+4. 确认链接指向电控后，将 [configs/auto_aim.yaml](configs/auto_aim.yaml) 中原有的 `com_port` 改为 `com_port: "/dev/gimbal"`。
+
 ## 启动命令
 
 从仓库根目录按需单独运行。上机前核对 [总配置](configs/auto_aim.yaml) 的 `enemy_color`、`detector`、`image_flip`、内参和 `com_port`。同一台相机不能同时被多个程序占用。
 
 ### 标定（calibration）
+
+源码按职责分为 [相机与手眼](calibration/camera/)、[检测调优](calibration/detector/)、[跟踪噪声](calibration/tracker/) 和 [弹道拟合](calibration/aimer/)。所有工具统一输出到 `build/calibration/`。
 
 ```bash
 ./build/calibration/capture configs/auto_aim.yaml configs/calibration.yaml assets/calib  # 采集棋盘图
@@ -48,23 +75,30 @@ trtexec --onnx=assets/yolo/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx \
 ./build/calibration/drag_fit configs/auto_aim.yaml 3,5 5,27  # 示例数据，每组为枪口到靶的距离(m),偏低量(mm)
 ```
 
-`capture` 在半分辨率预览图上异步查找配置指定的内角点，提示可能稍有滞后。棋盘静止后按 `s`，即使显示 `search` 也可尝试。程序会在后台复核按键时的原图，`checking` 期间不接受下一次保存。看到 `saved` 后再拍下一张，`not saved` 表示本次未保存。按 `q` 退出会等待当前任务完成。已有编号会跳过，不同标定批次请使用不同目录。
+`capture` 和 `handeye_calib` 默认搜索全图。背景杂乱时，按住鼠标左键拖框，圈住完整棋盘并保留四周白边。黄框固定在图像上，移动棋盘后可重新框选，右键恢复全图。框选时仍持续取图。
 
-`handeye_calib` 共用上述异步预览。按 `s` 后，后台用原图精修角点并解算位姿，姿态取同一帧曝光中点的串口记录。`no pose` 表示还没有姿态记录，`duplicate` 表示姿态重复。`checking` 时暂不接受 `s` 和 `d`，按 `q` 会等本次采样完成再解算。以 `shots` 计数增加为采样成功的标志。
+预览在半分辨率图上异步运行 SB 检测，丢弃已满 200 ms 的提示。正式采样和离线标定使用全分辨率 SB 高精度模式，失败后再做穷举搜索。框选只限定搜索区域，角点坐标始终相对于完整原图。
+
+`capture` 保存完整 JPG，框选时另存同名的 `.jpg.roi` 文件（原图像素 x、y、宽、高）。移动或删除照片时请一并处理。`camera_calib` 自动读取范围，旧图没有该文件时搜索全图。
+
+棋盘静止后按 `s`，即使显示 `search` 也可尝试。程序会在后台复核按键时的原图，`checking` 期间不接受下一次保存。看到 `saved` 后再拍下一张，`not saved` 表示本次未保存。按 `q` 退出会等待当前任务完成。已有编号会跳过，不同标定批次请使用不同目录。
+
+`handeye_calib` 共用上述异步预览。按 `s` 后，后台用原图检测亚像素角点并解算位姿，姿态取同一帧曝光中点的串口记录。`no pose` 表示还没有姿态记录，`duplicate` 表示姿态重复。`checking` 时暂不接受 `s` 和 `d`，按 `q` 会等本次采样完成再解算。以 `shots` 计数增加为采样成功的标志。
 
 ### 测试（test）
 
 #### 离线回归
 
-编译时启用 `BUILD_TESTING=ON`。下列 9 项由 CTest 传入配置路径，无需相机、电控串口或推理引擎。单独运行时，把示例中的 `tracker_models` 换成表中任一 CTest 名称。
+编译时启用 `BUILD_TESTING=ON`。下列 10 项由 CTest 传入配置路径，无需相机、电控串口或推理引擎。单独运行时，把示例中的 `tracker_models` 换成表中任一 CTest 名称。
 
 ```bash
-(cd build && ctest --output-on-failure)       # 全部 9 项回归
+(cd build && ctest --output-on-failure)       # 全部 10 项回归
 (cd build && ctest -V -R '^tracker_models$')  # 单独对照四种运动模型
 ```
 
 | CTest 名称 | 测试文件 | 验证内容 |
 |---|---|---|
+| `chessboard` | [chessboard_test.cpp](test/calibration/chessboard_test.cpp) | 暗光合成棋盘、框选范围读写与原图角点坐标 |
 | `geometry` | [geometry_test.cpp](test/geometry/geometry_test.cpp) | 两轴与相机外参变换、灯条精修、六自由度位姿、异常观测、协方差与带噪跟踪 |
 | `yaw_frame` | [yaw_frame_test.cpp](test/geometry/yaw_frame_test.cpp) | 双 yaw 坐标变换、相对角速度及大 yaw 接管时的保持与回摆。两轴同轴和接管条件均为仿真假设 |
 | `barrel` | [barrel_test.cpp](test/geometry/barrel_test.cpp) | 零偏差、仅安装角、仅偏心及两者组合的正反变换，检查无效解与配置维度 |
@@ -153,7 +187,7 @@ Camera → Frame → Detector → Armor[] → Solver → Tracker → Target → 
 
 **目标旋转时，怎样在换板后保持轨迹连续？** [跟踪器](src/tracker.cpp) 用 11 维匀速扩展卡尔曼滤波器（EKF）估计圆心位置、速度、相位、角速度、两组半径和高度差。四块板按 90° 固定编号，对向板等高、等半径。换板时沿用同一条圆心轨迹。只看到一块静止板时，圆心和半径无法唯一确定，估计依赖初值。
 
-[运动模型](src/tracker_motion.cpp) 默认用 `cv`，另有自适应过程噪声（`adaptive`）、匀加速（`ca`）和交互多模型（`imm`）。可用上方的 `tracker_models` 回归对比持续加速和急停时的预测误差。
+[运动模型](src/tracker_motion.cpp) 默认用交互多模型（`imm`），另有匀速（`cv`）、自适应过程噪声（`adaptive`）和匀加速（`ca`）。可用上方的 `tracker_models` 回归对比持续加速和急停时的预测误差。
 
 **同帧出现多块板或重复框，如何关联？** 单目深度误差通常大于横向误差，因此只沿视线按解算方差放宽距离门限。通过门限后，用归一化创新平方（NIS）剔除异常观测，再按 `NIS + log(det(S))` 选最低分，避免高不确定度候选仅因 NIS 偏小而胜出。这里 `S` 是创新协方差。每个框、每个板号每帧最多更新一次。
 
@@ -175,7 +209,7 @@ Camera → Frame → Detector → Armor[] → Solver → Tracker → Target → 
 <details>
 <summary>下位机协议与符号转换</summary>
 
-[Gimbal](src/gimbal.cpp) 默认使用 `/dev/ttyACM0`、115200 8N1。定长小端帧，无填充，帧头 `DX`，帧尾 CRC16（反射多项式 `0x8408`，初值 `0xFFFF`，无最终异或）。
+[Gimbal](src/gimbal.cpp) 从 [总配置](configs/auto_aim.yaml) 读取 `com_port` 和 `baud_rate`，默认使用 115200 8N1。设备路径见[绑定电控串口](#绑定电控串口)。定长小端帧，无填充，帧头 `DX`，帧尾 CRC16（反射多项式 `0x8408`，初值 `0xFFFF`，无最终异或）。
 
 | 方向 | 总长 | 载荷顺序 |
 |---|---|---|
@@ -191,8 +225,8 @@ Camera → Frame → Detector → Armor[] → Solver → Tracker → Target → 
 生产参数集中在 [auto_aim.yaml](configs/auto_aim.yaml)，缺项或类型错误会报错。棋盘格内角点数和格长见 [calibration.yaml](configs/calibration.yaml)，合成灯条与双 yaw 回放条件见 [geometry_test.yaml](configs/geometry_test.yaml)。
 
 1. **内参**　采集覆盖画面中心、四角、不同距离与倾角的棋盘图。当前 `image_flip: 180` 与内参的匹配仍需核实，改变翻转设置后应按实际输出图像重新标定。
-2. **手眼**　接通串口，固定棋盘、底盘和大 yaw。只转小 yaw 和 pitch，两轴采样范围各至少 5°。工具只读串口，按 `s` 采样、`d` 撤销、`q` 解算。[手眼标定](calibration/handeye_calib.cpp) 通过奇异值分解（SVD）对齐多组相对转轴。只转一个轴时，绕该轴的旋转无法确定。roll 分离度 `σ₂/σ₁` 低于 0.05 时补充不同俯仰角的样本。写回参数后，用 `solver_test` 对照近远处板心真值，再接串口检查转动时坐标是否稳定。重投影误差小也可能存在位置偏差。
-3. **噪声**　固定相机和静止单板，按距离和侧视角分段录制，每段至少 100 帧有效样本。[measurement_noise](calibration/measurement_noise.cpp) 估计横向、深度和 yaw 的额外方差，不改写配置。旧配置的 `track_measure_noise` 需拆分为 `track_lateral_noise` 和 `track_depth_noise`。
+2. **手眼**　接通串口，固定棋盘、底盘和大 yaw。只转小 yaw 和 pitch，两轴采样范围各至少 5°。工具只读串口，按 `s` 采样、`d` 撤销、`q` 解算。[手眼标定](calibration/camera/handeye_calib.cpp) 通过奇异值分解（SVD）对齐多组相对转轴。只转一个轴时，绕该轴的旋转无法确定。roll 分离度 `σ₂/σ₁` 低于 0.05 时补充不同俯仰角的样本。写回参数后，用 `solver_test` 对照近远处板心真值，再接串口检查转动时坐标是否稳定。重投影误差小也可能存在位置偏差。
+3. **噪声**　固定相机和静止单板，按距离和侧视角分段录制，每段至少 100 帧有效样本。[measurement_noise](calibration/tracker/measurement_noise.cpp) 估计横向、深度和 yaw 的额外方差，不改写配置。旧配置的 `track_measure_noise` 需拆分为 `track_lateral_noise` 和 `track_depth_noise`。
 
 延迟、角点噪声、解算门限与开火条件仍需实机验证。
 
