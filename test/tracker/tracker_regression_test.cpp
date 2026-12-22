@@ -75,8 +75,9 @@ void check_geometry(const std::string &path)
     }
 }
 
-void check_switch(const std::string &path, double radius_m)
+void check_switch(const std::string &path)
 {
+    constexpr double radius_m = 0.22;
     Tracker tracker(path);
     const double start = 135 * deg2rad;
     for (int k = 0; k < 200; ++k)
@@ -251,9 +252,9 @@ void check_recovery(const std::string &path, int frames, Time::duration gap)
           "短时丢失后大创新观测未重新确认");
 }
 
-void check_fire(const std::string &path, int frames, double speed, double delay_ms,
-                Time::duration max_gap)
+void check_fire(const std::string &path, int frames, double delay_ms, Time::duration max_gap)
 {
+    constexpr double speed = 20.0; // 模拟反馈弹速，m/s
     Tracker tracker(path);
     Aimer aimer(path);
     Time t{};
@@ -280,6 +281,7 @@ void check_fire(const std::string &path, int frames, double speed, double delay_
     // 帧间隔上限可能超过 Tracker 的重确认时间。固定已确认目标，独立检查 Aimer 边界。
     const auto stable = step(true);
     check(stable && stable->state == TrackState::Tracking, "静止目标未确认");
+    // 固定使用上一轮闭环模拟得到的云台姿态，独立调用只改变时间戳。
     Aimer isolated(path);
     const auto at = [&](Time stamp)
     { return isolated.aim(stable, speed, cmd.yaw, cmd.pitch, stamp); };
@@ -328,7 +330,7 @@ int main(int argc, char **argv)
     const auto config = YAML::LoadFile(argv[1]);
     const int frames = config["track_confirm_frames"].as<int>();
     check_geometry(argv[1]);
-    check_switch(argv[1], config["armor_radius"].as<double>() / 1000);
+    check_switch(argv[1]);
     check_alternatives(argv[1], frames);
     check_gates(argv[1]);
     const std::chrono::duration<double, std::milli> timeout(
@@ -339,6 +341,6 @@ int main(int argc, char **argv)
     check_lifecycle(argv[1], frames, std::chrono::round<Time::duration>(timeout));
     const std::chrono::duration<double, std::milli> max_gap(
         config["fire_max_frame_gap_ms"].as<double>());
-    check_fire(argv[1], frames, config["bullet_speed"].as<double>(),
-               config["fire_delay_ms"].as<double>(), std::chrono::round<Time::duration>(max_gap));
+    check_fire(argv[1], frames, config["fire_delay_ms"].as<double>(),
+               std::chrono::round<Time::duration>(max_gap));
 }

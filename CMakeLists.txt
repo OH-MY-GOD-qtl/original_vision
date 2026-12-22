@@ -113,8 +113,8 @@ include(CTest)
 if(BUILD_TESTING)
   add_executable(chessboard_test test/calibration/chessboard_test.cpp)
   target_include_directories(chessboard_test PRIVATE calibration/camera)
-  target_link_libraries(chessboard_test PRIVATE ${OpenCV_LIBS} yaml-cpp)
-  add_test(NAME chessboard COMMAND chessboard_test ${CMAKE_SOURCE_DIR}/configs/calibration.yaml)
+  target_link_libraries(chessboard_test PRIVATE ${OpenCV_LIBS})
+  add_test(NAME chessboard COMMAND chessboard_test)
 
   add_executable(omni_controller_test test/omni/omni_controller_test.cpp)
   target_link_libraries(omni_controller_test PRIVATE tracker yaml-cpp)
@@ -145,7 +145,7 @@ if(BUILD_TESTING)
   add_test(NAME tracker_regression COMMAND tracker_regression_test ${CMAKE_SOURCE_DIR}/configs/auto_aim.yaml)
 
   add_executable(tracker_motion_test test/tracker/tracker_motion_test.cpp)
-  target_link_libraries(tracker_motion_test PRIVATE tracker yaml-cpp)
+  target_link_libraries(tracker_motion_test PRIVATE tracker)
   add_test(NAME tracker_motion COMMAND tracker_motion_test ${CMAKE_SOURCE_DIR}/configs/auto_aim.yaml)
 
   add_test(NAME tracker_models COMMAND ${CMAKE_COMMAND}

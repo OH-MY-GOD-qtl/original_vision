@@ -1,38 +1,57 @@
+// 标定回归：合成暗光棋盘，检查框选范围读写、越界拒绝和原图角点坐标。
 #include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <stdexcept>
-
-#include <yaml-cpp/yaml.h>
 
 #include "board_region.hpp"
 #include "chessboard.hpp"
 
-int main(int, char **argv)
+namespace
 {
-    const auto yaml = YAML::LoadFile(argv[1]);
-    const cv::Size pattern(yaml["pattern_cols"].as<int>(), yaml["pattern_rows"].as<int>());
+struct TemporaryRegion
+{
+    const std::string path = cv::tempfile(".jpg");
+
+    ~TemporaryRegion()
+    {
+        std::error_code error;
+        std::filesystem::remove(path + ".roi", error);
+    }
+};
+} // namespace
+
+int main()
+try
+{
+    const cv::Size pattern(11, 8);
+    constexpr int white_gray = 60;
+    constexpr int black_gray = 8;
     constexpr int cell = 32;
     const cv::Rect roi(117, 63, (pattern.width + 3) * cell, (pattern.height + 3) * cell);
     cv::Mat image(roi.height + 150, roi.width + 200, CV_8UC3);
     cv::RNG rng(42);
     rng.fill(image, cv::RNG::UNIFORM, 0, 255);
-    image(roi).setTo(cv::Scalar::all(60));
+    image(roi).setTo(cv::Scalar::all(white_gray));
     for (int row = 0; row <= pattern.height; ++row)
         for (int col = 0; col <= pattern.width; ++col)
             if ((row + col) % 2 == 0)
                 image(cv::Rect(roi.x + (col + 1) * cell, roi.y + (row + 1) * cell, cell, cell))
-                    .setTo(cv::Scalar::all(8));
+                    .setTo(cv::Scalar::all(black_gray));
 
-    const std::string path = cv::tempfile(".jpg");
+    const TemporaryRegion region;
+    const auto &path = region.path;
     cv::Rect loaded;
     if (!calibration::load_region(path, image.size(), loaded) || !loaded.empty() ||
         !calibration::save_region(path, roi) ||
         !calibration::load_region(path, image.size(), loaded) || loaded != roi ||
         calibration::load_region(path, roi.size(), loaded))
         throw std::runtime_error("ROI persistence or bounds check failed");
-    std::ofstream(path + ".roi") << "1 2 32 32oops";
+    if (!(std::ofstream(path + ".roi") << "1 2 32 32oops"))
+        throw std::runtime_error("failed to write malformed ROI");
     if (calibration::load_region(path, image.size(), loaded))
         throw std::runtime_error("malformed ROI accepted");
-    std::filesystem::remove(path + ".roi");
 
     cv::Mat gray, small;
     cv::cvtColor(image, gray, cv::COLOR_BGR2GRAY);
@@ -55,4 +74,9 @@ int main(int, char **argv)
     }
     if (!calibration::find_corners(gray, pattern, {0, 0, 96, 96}).empty())
         throw std::runtime_error("found a board outside the selected area");
+}
+catch (const std::exception &error)
+{
+    std::fprintf(stderr, "%s\n", error.what());
+    return 1;
 }
