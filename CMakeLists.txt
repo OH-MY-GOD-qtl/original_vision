@@ -111,6 +111,11 @@ add_subdirectory(apps)
 # 离线回归，不需要相机与串口
 include(CTest)
 if(BUILD_TESTING)
+  add_executable(chessboard_test test/calibration/chessboard_test.cpp)
+  target_include_directories(chessboard_test PRIVATE calibration/camera)
+  target_link_libraries(chessboard_test PRIVATE ${OpenCV_LIBS} yaml-cpp)
+  add_test(NAME chessboard COMMAND chessboard_test ${CMAKE_SOURCE_DIR}/configs/calibration.yaml)
+
   add_executable(omni_controller_test test/omni/omni_controller_test.cpp)
   target_link_libraries(omni_controller_test PRIVATE tracker yaml-cpp)
   add_test(NAME omni_controller COMMAND omni_controller_test ${CMAKE_SOURCE_DIR}/configs/auto_aim.yaml)
@@ -148,6 +153,7 @@ if(BUILD_TESTING)
     -P ${CMAKE_SOURCE_DIR}/test/tracker/motion_models.cmake)
 
   add_executable(geometry_test test/geometry/geometry_test.cpp)
+  target_include_directories(geometry_test PRIVATE calibration/tracker)
   target_link_libraries(geometry_test PRIVATE detector solver tracker yaml-cpp)
   add_test(NAME geometry COMMAND geometry_test
     ${CMAKE_SOURCE_DIR}/configs/auto_aim.yaml ${CMAKE_SOURCE_DIR}/configs/geometry_test.yaml)

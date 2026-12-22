@@ -10,6 +10,9 @@
 #include <opencv2/imgproc.hpp>
 #include <yaml-cpp/yaml.h>
 
+#include "board_region.hpp"
+#include "chessboard.hpp"
+
 // 棋盘格的世界坐标：z=0 平面，单位 mm，所有图共用同一份
 static std::vector<cv::Point3f> board_points(const cv::Size &pattern, float square_mm)
 {
@@ -34,8 +37,13 @@ static void print_flow(const char *name, const cv::Mat &mat)
     std::printf("]\n");
 }
 
-int main(int, char *argv[])
+int main(int argc, char *argv[])
 {
+    if (argc != 3)
+    {
+        std::fprintf(stderr, "用法：%s 棋盘配置 图片目录\n", argv[0]);
+        return 1;
+    }
     const YAML::Node yaml = YAML::LoadFile(argv[1]);
     const std::string folder = argv[2];
 
@@ -51,22 +59,24 @@ int main(int, char *argv[])
     std::vector<std::vector<cv::Point2f>> image_points;
 
     cv::Size image_size;
-    const int flags = cv::CALIB_CB_ADAPTIVE_THRESH | cv::CALIB_CB_NORMALIZE_IMAGE;
     for (const auto &path : files)
     {
         const cv::Mat gray = cv::imread(path, cv::IMREAD_GRAYSCALE);
-        image_size = gray.size();
-
-        std::vector<cv::Point2f> corners;
-        if (!cv::findChessboardCorners(gray, pattern, corners, flags))
+        cv::Rect roi;
+        if (gray.empty() || (!image_size.empty() && gray.size() != image_size) ||
+            !calibration::load_region(path, gray.size(), roi))
+        {
+            std::printf("图片、分辨率或框选范围无效，跳过 %s\n", path.c_str());
+            continue;
+        }
+        const auto corners = calibration::find_corners(gray, pattern, roi);
+        if (corners.empty())
         {
             std::printf("没识别到棋盘格，跳过 %s\n", path.c_str());
             continue;
         }
 
-        cv::cornerSubPix(gray, corners, {11, 11}, {-1, -1},
-                         cv::TermCriteria(cv::TermCriteria::EPS + cv::TermCriteria::MAX_ITER, 30,
-                                          0.001));
+        image_size = gray.size();
         used.push_back(path);
         object_points.push_back(board);
         image_points.push_back(corners);

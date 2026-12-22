@@ -236,7 +236,7 @@ std::vector<Shot> capture_shots(const std::string &config_path, const cv::Mat &c
     cv::resizeWindow(win, 960, 720);
 
     using namespace std::chrono_literals;
-    calibration::ChessboardPreview preview(pattern);
+    calibration::ChessboardPreview preview(pattern, win);
     std::vector<Shot> shots;
     vision::Frame frame;
     std::future<std::optional<Shot>> pending;
@@ -285,7 +285,7 @@ std::vector<Shot> capture_shots(const std::string &config_path, const cv::Mat &c
             std::printf("撤销一组，剩 %zu 组\n", shots.size());
             continue;
         }
-        if (key != 's')
+        if (key != 's' || preview.selecting())
             continue;
         if (attitude.sample_gap_s < 0)
         {
@@ -302,10 +302,10 @@ std::vector<Shot> capture_shots(const std::string &config_path, const cv::Mat &c
         // 原图和曝光中点姿态一同按值交给后台，主线程继续读相机和串口。
         status = "checking";
         pending = std::async(std::launch::async,
-                             [image = frame.img.clone(), attitude, pattern, &board, &camera_matrix,
-                              &distort]() -> std::optional<Shot>
+                             [image = frame.img.clone(), roi = preview.roi(), attitude, pattern,
+                              &board, &camera_matrix, &distort]() -> std::optional<Shot>
                              {
-                                 auto corners = calibration::find_corners(image, pattern, true);
+                                 auto corners = calibration::find_corners(image, pattern, roi);
                                  if (corners.empty())
                                      return std::nullopt;
                                  return make_shot(board, corners, camera_matrix, distort, attitude);
