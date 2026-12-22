@@ -71,7 +71,7 @@ add_library(plotter STATIC src/plotter.cpp)
 target_include_directories(plotter PUBLIC ${CMAKE_SOURCE_DIR}/include)
 
 add_executable(camera_test test/camera/camera_test.cpp)
-target_link_libraries(camera_test PRIVATE camera)
+target_link_libraries(camera_test PRIVATE camera Threads::Threads)
 set_target_properties(camera_test PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARCH}")
 
 add_executable(camera2_test test/camera/camera2_test.cpp)

@@ -268,11 +268,20 @@ void Camera::anchor_clock()
     host_epoch = anchor - exposure_half * 2; // 到手是曝光结束，退掉一个曝光就是曝光开始
 }
 
-void Camera::grab(Frame &frame)
+void Camera::read(Frame &frame)
+{
+    static const std::atomic_bool never_stop{false};
+    unsigned number;
+    read(frame, number, never_stop);
+}
+
+bool Camera::read(Frame &frame, unsigned &number, const std::atomic_bool &stop)
 {
     bool reconnecting = false;
     while (true)
     {
+        if (stop)
+            return false;
         try
         {
             if (!handle)
@@ -281,6 +290,7 @@ void Camera::grab(Frame &frame)
             const auto &info = buffer.raw.stFrameInfo;
             bayer_.create(info.nHeight, info.nWidth, CV_8U); // 尺寸不变就复用
             std::memcpy(bayer_.data, buffer.raw.pBufAddr, size_t(info.nWidth) * info.nHeight);
+            number = info.nFrameNum;
             frame.timestamp = host_epoch + device_time(buffer.raw) + exposure_half;
             break; // 离开作用域就归还 SDK 缓冲，转码放在后面
         }
@@ -295,12 +305,8 @@ void Camera::grab(Frame &frame)
     }
     if (reconnecting)
         std::fprintf(stderr, "[Camera] %s 已恢复取流\n", serial.c_str());
-}
-
-void Camera::read(Frame &frame)
-{
-    grab(frame);
     to_image(bayer_, flip_180, frame.img);
+    return true;
 }
 
 } // namespace vision

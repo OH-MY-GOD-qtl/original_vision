@@ -28,7 +28,7 @@ inline std::vector<cv::Point2f> find_corners(const cv::Mat &image, cv::Size patt
     return corners;
 }
 
-// 只提供预览提示。至多一个任务，检测忙时跳帧，丢弃超过 100 ms 的提示。
+// 只提供预览提示。至多一个任务，检测忙时跳帧，丢弃超过 350 ms 的提示。
 class ChessboardPreview
 {
   public:
@@ -50,7 +50,7 @@ class ChessboardPreview
             submitted_ = now;
             pending_ = std::async(std::launch::async, detect, small, pattern_);
         }
-        if (corners_.empty() || now - stamp_ >= 100ms)
+        if (corners_.empty() || now - stamp_ >= 350ms)
             return false;
         cv::drawChessboardCorners(view, pattern_, corners_, true);
         return true;
@@ -68,9 +68,8 @@ class ChessboardPreview
         cv::Mat gray;
         cv::cvtColor(small, gray, cv::COLOR_BGR2GRAY);
         std::vector<cv::Point2f> corners;
-        if (!cv::checkChessboard(gray, pattern) ||
-            !cv::findChessboardCorners(gray, pattern, corners,
-                                       board_flags | cv::CALIB_CB_FAST_CHECK))
+        // 暗光下快速预检会拒绝完整棋盘，直接在缩略图上检测。
+        if (!cv::findChessboardCornersSB(gray, pattern, corners, cv::CALIB_CB_NORMALIZE_IMAGE))
             return {};
         for (auto &point : corners)
             point = point * 2 + cv::Point2f(0.5f, 0.5f);

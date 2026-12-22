@@ -48,7 +48,7 @@ trtexec --onnx=assets/yolo/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx \
 ./build/calibration/drag_fit configs/auto_aim.yaml 3,5 5,27  # 示例数据，每组为枪口到靶的距离(m),偏低量(mm)
 ```
 
-`capture` 在半分辨率预览图上异步查找配置指定的内角点，提示可能稍有滞后。棋盘静止后按 `s`，即使显示 `search` 也可尝试。程序会在后台复核按键时的原图，`checking` 期间不接受下一次保存。看到 `saved` 后再拍下一张，`not saved` 表示本次未保存。按 `q` 退出会等待当前任务完成。已有编号会跳过，不同标定批次请使用不同目录。
+`capture` 在半分辨率预览图上异步使用 findChessboardCornersSB 查找内角点，超过 350 ms 的提示会丢弃。棋盘静止后按 `s`，即使显示 `search` 也可尝试。程序会在后台复核按键时的原图，`checking` 期间不接受下一次保存。看到 `saved` 后再拍下一张，`not saved` 表示本次未保存。按 `q` 退出会等待当前任务完成。已有编号会跳过，不同标定批次请使用不同目录。
 
 `handeye_calib` 共用上述异步预览。按 `s` 后，后台用原图精修角点并解算位姿，姿态取同一帧曝光中点的串口记录。`no pose` 表示还没有姿态记录，`duplicate` 表示姿态重复。`checking` 时暂不接受 `s` 和 `d`，按 `q` 会等本次采样完成再解算。以 `shots` 计数增加为采样成功的标志。
 
@@ -89,6 +89,11 @@ trtexec --onnx=assets/yolo/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx \
 | [tracker_test.cpp](test/tracker/tracker_test.cpp) | `./build/tracker_test configs/auto_aim.yaml --offline` | 跟踪与换板 | 仅跟随 |
 | [aimer_test.cpp](test/aimer/aimer_test.cpp) | `./build/aimer_test configs/auto_aim.yaml --offline` | 偏差与开火计时 | 仅跟随 |
 | [auto_aim_test.cpp](test/auto_aim/auto_aim_test.cpp) | `./build/auto_aim_test configs/auto_aim.yaml --offline` | 全链路 | **收到首帧姿态后可能开火** |
+
+`camera_test` 每秒输出一次统计。预览窗口按 `q` 或 `Esc` 退出。加 `--no-display` 可关闭预览，保留转码和配置中的翻转操作，用 `Ctrl+C` 退出。
+
+- 采集 FPS 由设备帧号差和曝光时间戳差估算。处理 FPS 是每秒完成取帧和转码的帧数，显示 FPS 是每秒提交给预览窗口的帧数。
+- 取帧缺失统计本次区间内 SDK 返回的帧号缺口。预览只取最新画面，已处理但在显示前被新画面覆盖的帧计入预览跳过。
 
 ### 应用（apps）
 

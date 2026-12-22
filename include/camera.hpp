@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <string>
 
@@ -22,11 +23,13 @@ class Camera
 
     void read(Frame &frame); // 掉线时阻塞重连，拿到新图和曝光中点时刻才返回
 
+    // 预览允许在重连期间停止，返回 false 表示已取消。重连后帧号重新计数。
+    bool read(Frame &frame, unsigned &number, const std::atomic_bool &stop);
+
   private:
     void open();           // 枚举 → 建句柄 → 开流 → 对时，失败时释放已取得的资源
     void close() noexcept; // 只释放本实例的句柄，不碰 SDK 全局状态
     void anchor_clock();   // 预热若干帧，用最快的一帧把设备时钟对到主机时钟
-    void grab(Frame &frame); // 取一帧 Bayer 到 bayer_ 并写时间戳，掉线时阻塞重连
 
     void *handle = nullptr;                             // MV_CC 句柄，用 void* 保持头文件不依赖 SDK
     bool opened = false;                                // OpenDevice 成功
