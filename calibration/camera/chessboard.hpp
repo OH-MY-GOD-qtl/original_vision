@@ -12,8 +12,15 @@
 namespace calibration
 {
 
-// SB 直接返回亚像素角点。预览只跑一次，正式采样先提高精度，失败再扩大搜索。
-inline std::vector<cv::Point2f> detect_sb(const cv::Mat &image, cv::Size pattern, bool preview)
+enum class DetectionMode
+{
+    Preview,
+    Sample
+};
+
+// SB 直接返回亚像素角点。
+inline std::vector<cv::Point2f> detect_sb(const cv::Mat &image, cv::Size pattern,
+                                          DetectionMode mode)
 {
     cv::Mat gray;
     if (image.channels() == 1)
@@ -23,11 +30,11 @@ inline std::vector<cv::Point2f> detect_sb(const cv::Mat &image, cv::Size pattern
 
     std::vector<cv::Point2f> corners;
     int flags = cv::CALIB_CB_NORMALIZE_IMAGE;
-    if (!preview)
+    if (mode == DetectionMode::Sample)
         flags |= cv::CALIB_CB_ACCURACY;
     if (cv::findChessboardCornersSB(gray, pattern, corners, flags))
         return corners;
-    if (!preview &&
+    if (mode == DetectionMode::Sample &&
         cv::findChessboardCornersSB(gray, pattern, corners, flags | cv::CALIB_CB_EXHAUSTIVE))
         return corners;
     return {};
@@ -42,9 +49,23 @@ inline std::vector<cv::Point2f> find_corners(const cv::Mat &image, cv::Size patt
         return {};
     if (roi.empty())
         roi = bounds;
-    auto corners = detect_sb(image(roi), pattern, false);
+    auto corners = detect_sb(image(roi), pattern, DetectionMode::Sample);
     for (auto &point : corners)
         point += cv::Point2f(roi.tl());
+    return corners;
+}
+
+inline constexpr double preview_scale = 0.5;
+
+inline std::vector<cv::Point2f> preview_corners(const cv::Mat &small, cv::Size pattern,
+                                                cv::Point origin)
+{
+    auto corners = detect_sb(small, pattern, DetectionMode::Preview);
+    // 缩放以像素中心为基准，先还原到框内坐标，再加原图偏移。
+    constexpr float factor = 1.0 / preview_scale;
+    constexpr float offset = (factor - 1) / 2;
+    for (auto &point : corners)
+        point = point * factor + cv::Point2f(offset, offset) + cv::Point2f(origin);
     return corners;
 }
 
@@ -75,7 +96,7 @@ class ChessboardPreview
         if (pending_.valid() && pending_.wait_for(0ms) == std::future_status::ready)
         {
             auto result = pending_.get();
-            if (current_)
+            if (accept_pending_)
             {
                 corners_ = std::move(result);
                 stamp_ = submitted_;
@@ -85,18 +106,10 @@ class ChessboardPreview
         {
             const auto area = roi_.empty() ? cv::Rect({}, size_) : roi_;
             cv::Mat small;
-            cv::resize(view(area), small, {}, 0.5, 0.5, cv::INTER_AREA);
+            cv::resize(view(area), small, {}, preview_scale, preview_scale, cv::INTER_AREA);
             submitted_ = now;
-            current_ = true;
-            pending_ = std::async(std::launch::async,
-                                  [small, area, pattern = pattern_]
-                                  {
-                                      auto corners = detect_sb(small, pattern, true);
-                                      for (auto &point : corners)
-                                          point = point * 2 + cv::Point2f(0.5f, 0.5f) +
-                                                  cv::Point2f(area.tl());
-                                      return corners;
-                                  });
+            accept_pending_ = true;
+            pending_ = std::async(std::launch::async, preview_corners, small, pattern_, area.tl());
         }
         const auto box = dragging_ ? cv::Rect(start_, end_) : roi_;
         if (!box.empty())
@@ -114,7 +127,7 @@ class ChessboardPreview
     cv::Rect roi_;
     cv::Point start_, end_;
     bool dragging_ = false;
-    bool current_ = false;
+    bool accept_pending_ = false;
     Clock::time_point submitted_{}, stamp_{};
     std::future<std::vector<cv::Point2f>> pending_;
     std::vector<cv::Point2f> corners_;
@@ -122,7 +135,7 @@ class ChessboardPreview
     void reset(cv::Rect box)
     {
         roi_ = box;
-        dragging_ = current_ = false;
+        dragging_ = accept_pending_ = false;
         corners_.clear();
     }
 

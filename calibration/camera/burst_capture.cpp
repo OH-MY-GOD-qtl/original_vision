@@ -1,4 +1,4 @@
-// 标定：预览画面，按 s 开始按固定间隔连拍，用于批量采集源图
+// 标定：预览画面，按 s 开始按固定间隔连拍，按 q 退出
 // 用法：./build/calibration/burst_capture configs/auto_aim.yaml
 #include <chrono>
 #include <cstdio>
@@ -14,8 +14,8 @@ int main(int, char *argv[])
 {
     const std::string config_path = argv[1]; // 相机参数，和总链路共用同一份
 
-    // 固定存到本文件同级的 img/，不随启动目录变化
-    const std::filesystem::path folder = std::filesystem::path(__FILE__).parent_path() / "img";
+    // 保留工具分目录前的 calibration/img/，不随启动目录变化
+    const auto folder = std::filesystem::path(__FILE__).parent_path().parent_path() / "img";
     std::filesystem::create_directories(folder);
 
     const std::string win = "burst_capture: s 开始, q 退出";

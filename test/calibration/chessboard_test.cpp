@@ -55,22 +55,30 @@ try
 
     cv::Mat gray, small;
     cv::cvtColor(image, gray, cv::COLOR_BGR2GRAY);
-    cv::resize(image(roi), small, {}, 0.5, 0.5, cv::INTER_AREA);
-    if (calibration::detect_sb(small, pattern, true).empty())
+    const auto scale = calibration::preview_scale;
+    cv::resize(image(roi), small, {}, scale, scale, cv::INTER_AREA);
+    const auto preview = calibration::preview_corners(small, pattern, roi.tl());
+    if (int(preview.size()) != pattern.area())
         throw std::runtime_error("preview missed board");
     const auto corners = calibration::find_corners(image, pattern, roi);
     const auto offline = calibration::find_corners(gray, pattern, roi);
     if (int(corners.size()) != pattern.area() || offline.size() != corners.size())
         throw std::runtime_error("missing corners");
-    for (size_t i = 0; i < corners.size(); ++i)
+    const auto check_coordinates = [&](cv::Point2f p)
     {
-        const auto p = corners[i];
         const double col = std::round((p.x - roi.x + 0.5) / cell);
         const double row = std::round((p.y - roi.y + 0.5) / cell);
         const cv::Point2f expected(roi.x + col * cell - 0.5, roi.y + row * cell - 0.5);
         if (col < 2 || col > pattern.width + 1 || row < 2 || row > pattern.height + 1 ||
-            cv::norm(p - expected) > 0.5 || cv::norm(offline[i] - p) > 0.5)
+            cv::norm(p - expected) > 0.5)
             throw std::runtime_error("incorrect full-image coordinates");
+    };
+    for (size_t i = 0; i < corners.size(); ++i)
+    {
+        check_coordinates(preview[i]);
+        check_coordinates(corners[i]);
+        if (cv::norm(offline[i] - corners[i]) > 0.5)
+            throw std::runtime_error("offline corners differ from sample");
     }
     if (!calibration::find_corners(gray, pattern, {0, 0, 96, 96}).empty())
         throw std::runtime_error("found a board outside the selected area");
