@@ -27,6 +27,3 @@ set_target_properties(thread_scan PROPERTIES BUILD_RPATH "${SDK}/lib/${SDK_ARCH}
 
 add_executable(measurement_noise tracker/measurement_noise.cpp)
 target_link_libraries(measurement_noise PRIVATE detector solver yaml-cpp)
-
-add_executable(drag_fit aimer/drag_fit.cpp)
-target_link_libraries(drag_fit PRIVATE yaml-cpp)

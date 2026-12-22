@@ -54,10 +54,9 @@ void verify(const YAML::Node &config, const YAML::Node &scene, const std::string
     check((aimer.aim_point(reference) - point).norm() < 1e-9, "枪口正变换错误");
     const Eigen::Vector3d behind = pose * Eigen::Vector3d(0, 0, length * 0.9);
 
-    // 根据已知弹着点倒推出曝光时的目标位置，使用生产配置的速度、阻力和延迟。
+    // 根据已知弹着点倒推出曝光时的目标位置，使用生产配置的速度和延迟。
     const double speed = config["bullet_speed"].as<double>();
-    const double k = config["air_drag_k"].as<double>();
-    const double flight = k > 0 ? std::expm1(k * d) / (k * speed) : d / speed;
+    const double flight = d / speed;
     const auto v = scene["velocity_m_s"].as<std::array<double, 3>>();
     Target target;
     target.state = TrackState::Tracking;

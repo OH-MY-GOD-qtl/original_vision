@@ -73,7 +73,7 @@ trtexec --onnx=assets/yolo/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx \
 
 ### 标定（calibration）
 
-源码按职责分为 [相机与手眼](calibration/camera/)、[检测调优](calibration/detector/)、[跟踪噪声](calibration/tracker/) 和 [弹道拟合](calibration/aimer/)。所有工具统一输出到 `build/calibration/`。
+源码按职责分为 [相机与手眼](calibration/camera/)、[检测调优](calibration/detector/) 和 [跟踪噪声](calibration/tracker/)。所有工具统一输出到 `build/calibration/`。
 
 ```bash
 ./build/calibration/capture configs/auto_aim.yaml configs/calibration.yaml assets/calib  # 采集棋盘图
@@ -84,7 +84,6 @@ trtexec --onnx=assets/yolo/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx \
 ./build/calibration/detector_tuning configs/auto_aim.yaml    # 调整传统检测参数
 ./build/calibration/thread_scan configs/auto_aim.yaml        # 比较 OpenCV 线程数
 ./build/calibration/measurement_noise configs/auto_aim.yaml recording.avi  # 换成实测录像路径
-./build/calibration/drag_fit configs/auto_aim.yaml 3,5 5,27  # 示例数据，每组为枪口到靶的距离(m),偏低量(mm)
 ```
 
 `burst_capture` 在预览时按 `q` 退出，按 `s` 开始连拍。开始后自动拍完 300 张，写入仓库的 `calibration/img/`。每次从 `1.jpg` 开始编号，**会覆盖同名照片**，请先移走需要保留的照片。
@@ -209,7 +208,7 @@ Camera → Frame → Detector → Armor[] → Solver → Tracker → Target → 
 
 `pitch_axis_offset_mm` 只随小 yaw 转动，枪管随 pitch 和小 yaw 转动。跟踪保留世界坐标。[瞄准器](src/aimer.cpp) 结合重力修正点反求云台关节角和枪口距离 `Command::distance`。显示投影与对准偏差复用同一条枪口射线。无前向解或几何迭代不收敛时不接管云台。
 
-**换板瞬间，如何避免前馈尖峰？** [瞄准器](src/aimer.cpp) 先估算飞行时间，按预计弹着时刻选择正对相机的板，再结合延迟、重力和阻力迭代计算瞄准点。直接对相邻帧求差会把换板造成的角度跳变算成角速度。代码固定选中的板号，在预瞄模型上取前后各 5 ms 做中心差分，计算角速度和角加速度。
+**换板瞬间，如何避免前馈尖峰？** [瞄准器](src/aimer.cpp) 先估算飞行时间，按预计弹着时刻选择正对相机的板，再结合延迟和重力补偿迭代计算瞄准点。直接对相邻帧求差会把换板造成的角度跳变算成角速度。代码固定选中的板号，在预瞄模型上取前后各 5 ms 做中心差分，计算角速度和角加速度。
 
 ### 关键取舍
 

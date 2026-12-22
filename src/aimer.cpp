@@ -12,12 +12,6 @@ namespace
 
 constexpr double vel_step_s = 0.005; // 前馈中心差分的半步长，预瞄模型是解析的，5ms 已足够准
 
-// 二次阻力下飞完距离 d 的时间；k = 0 时退化成 d/v0，与不算阻力完全一致
-double flight_time(double k, double d, double v0)
-{
-    return k > 0.0 ? std::expm1(k * d) / (k * v0) : d / v0;
-}
-
 // 朝 0 走一步，单步不超过 step
 double toward_zero(double value, double step)
 {
@@ -48,7 +42,6 @@ Aimer::Aimer(const std::string &config_path)
         throw std::invalid_argument("轴偏移和枪管尺寸必须有限，barrel_length_mm 必须非负");
 
     gravity_ = yaml["gravity"].as<double>();
-    air_drag_k_ = yaml["air_drag_k"].as<double>();
     lost_hold_s_ = yaml["lost_hold_ms"].as<double>() / 1000.0;
     return_rad_per_s_ = yaml["return_deg_per_s"].as<double>() * deg2rad;
     latency_s_ = yaml["latency_ms"].as<double>() / 1000.0;
@@ -204,7 +197,7 @@ double Aimer::estimate_flight(const Target &target, double bullet_speed, double 
     const auto flight_at = [&](double t)
     {
         const auto solution = barrel_.solve(target.armor(t, plate));
-        return flight_time(air_drag_k_, solution.distance, bullet_speed);
+        return solution.distance / bullet_speed;
     };
     const double coarse = flight_at(s);
     return flight_at(s + coarse + latency_s_);
@@ -225,7 +218,7 @@ BarrelGeometry::Solution Aimer::ballistic_aim(const Target &target, double bulle
     auto aim = aim_at(flight);
     for (int i = 0; i < 5 && aim.valid(); ++i)
     {
-        flight = flight_time(air_drag_k_, aim.distance, bullet_speed);
+        flight = aim.distance / bullet_speed;
         aim = aim_at(flight);
     }
     return aim;
