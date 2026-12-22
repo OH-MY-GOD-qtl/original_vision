@@ -6,6 +6,8 @@
 #include <stdexcept>
 #include <string>
 
+#include <yaml-cpp/yaml.h>
+
 #include "tracker.hpp"
 
 namespace
@@ -18,12 +20,12 @@ struct Motion
     double speed;
     double acceleration;
     double spin;
-    double odd_radius;
+    double odd_delta; // 奇数板半径相对标称值的增量，m
     double dy;
     bool stop;
 };
 
-void replay(const std::string &config, const Motion &motion)
+void replay(const std::string &config, const Motion &motion, double radius_m)
 {
     Tracker tracker(config);
     const std::chrono::steady_clock::time_point start{};
@@ -40,7 +42,7 @@ void replay(const std::string &config, const Motion &motion)
     const auto truth = [&](double t, int i) -> Eigen::Vector3d
     {
         const double yaw = pi + motion.spin * t + i * pi / 2;
-        const double radius = i % 2 ? motion.odd_radius : 0.2;
+        const double radius = radius_m + (i % 2 ? motion.odd_delta : 0);
         const double y = (i % 2 ? 0.5 : -0.5) * motion.dy;
         return center(t) + Eigen::Vector3d(radius * std::sin(yaw), y, radius * std::cos(yaw));
     };
@@ -140,7 +142,7 @@ void check_crossing(const std::string &config)
     }
 }
 // 同时施加水平加速度和角加速度，跨 ±π 并多次换板。
-void check_acceleration(const std::string &config, const std::string &model)
+void check_acceleration(const std::string &config, const std::string &model, double radius_m)
 {
     Tracker tracker(config);
     std::chrono::steady_clock::time_point start{};
@@ -150,10 +152,11 @@ void check_acceleration(const std::string &config, const std::string &model)
         const double t = k * 0.006;
         const double theta = pi + t * t;
         const int i = static_cast<int>(std::round((pi - theta) / (pi / 2)));
-        const auto truth = [i](double s)
+        const auto truth = [i, radius_m](double s)
         {
             const double yaw = pi + s * s + i * pi / 2;
-            return Eigen::Vector3d(0.4 * s * s + 0.2 * std::sin(yaw), 0, 3.2 + 0.2 * std::cos(yaw));
+            return Eigen::Vector3d(0.4 * s * s + radius_m * std::sin(yaw), 0,
+                                   3.2 + radius_m * std::cos(yaw));
         };
         Armor a;
         a.solved = true;
@@ -211,17 +214,18 @@ int main(int argc, char **argv)
 {
     if (argc != 2 && argc != 3)
         return 1;
+    const double radius_m = YAML::LoadFile(argv[1])["armor_radius"].as<double>() / 1000;
     if (argc == 3)
     {
         check_adaptive(argv[1], argv[2]);
-        check_acceleration(argv[1], argv[2]);
+        check_acceleration(argv[1], argv[2], radius_m);
     }
     check_crossing(argv[1]);
-    replay(argv[1], {"static", 0, 0, 0, 0.2, 0, false});
-    replay(argv[1], {"linear", 0.5, 0, 0, 0.2, 0, false});
-    replay(argv[1], {"accel", -0.9, 0.3, 0, 0.2, 0, false});
-    replay(argv[1], {"stop", 1, 0, 0, 0.2, 0, true});
-    replay(argv[1], {"spin", 0, 0, 5, 0.2, 0, false});
-    replay(argv[1], {"unequal", 0, 0, 5, 0.28, 0.08, false});
-    replay(argv[1], {"combined", 0.4, 0, -5, 0.28, -0.08, false});
+    replay(argv[1], {"static", 0, 0, 0, 0, 0, false}, radius_m);
+    replay(argv[1], {"linear", 0.5, 0, 0, 0, 0, false}, radius_m);
+    replay(argv[1], {"accel", -0.9, 0.3, 0, 0, 0, false}, radius_m);
+    replay(argv[1], {"stop", 1, 0, 0, 0, 0, true}, radius_m);
+    replay(argv[1], {"spin", 0, 0, 5, 0, 0, false}, radius_m);
+    replay(argv[1], {"unequal", 0, 0, 5, 0.08, 0.08, false}, radius_m);
+    replay(argv[1], {"combined", 0.4, 0, -5, 0.08, -0.08, false}, radius_m);
 }

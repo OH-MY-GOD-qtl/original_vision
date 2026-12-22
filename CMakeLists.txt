@@ -140,7 +140,7 @@ if(BUILD_TESTING)
   add_test(NAME tracker_regression COMMAND tracker_regression_test ${CMAKE_SOURCE_DIR}/configs/auto_aim.yaml)
 
   add_executable(tracker_motion_test test/tracker/tracker_motion_test.cpp)
-  target_link_libraries(tracker_motion_test PRIVATE tracker)
+  target_link_libraries(tracker_motion_test PRIVATE tracker yaml-cpp)
   add_test(NAME tracker_motion COMMAND tracker_motion_test ${CMAKE_SOURCE_DIR}/configs/auto_aim.yaml)
 
   add_test(NAME tracker_models COMMAND ${CMAKE_COMMAND}

@@ -105,7 +105,9 @@ Errors replay(const std::string &path, const Scenario &p, int side, bool retract
             throw std::runtime_error("局部坐标系下未生成有效角度");
 
         // 到位时的场地方向已知。比较两条回放，不把现有外推偏差固化为期望值。
-        const double error = std::remainder(cmd.yaw + big_at(t + p.latency) - limit, 2 * pi);
+        // 有安装角或偏心时，关节 yaw 与瞄准点方位不同。
+        const double aim_yaw = angles_of(aimer.aim_point(cmd)).x();
+        const double error = std::remainder(aim_yaw + big_at(t + p.latency) - limit, 2 * pi);
         if (k >= 0)
             errors[k] = error;
         if (k == -frames / 2 || k == 0 || k == frames / 2 || k == frames ||
@@ -123,7 +125,7 @@ Errors replay(const std::string &path, const Scenario &p, int side, bool retract
             if (!(std::abs(target->omega - omega) < 0.02 &&
                   (target->armor_velocity(0) - v).norm() < 0.05))
                 throw std::runtime_error("板心速度或角速度与参考系转动不符");
-            if (k != frames && std::abs(std::remainder(cmd.yaw - bearing, 2 * pi)) > 0.002)
+            if (k != frames && std::abs(std::remainder(aim_yaw - bearing, 2 * pi)) > 0.002)
                 throw std::runtime_error("大 yaw 静止后指令未恢复到静止板方向");
         }
     }

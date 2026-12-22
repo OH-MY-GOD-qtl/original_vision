@@ -75,13 +75,13 @@ void check_geometry(const std::string &path)
     }
 }
 
-void check_switch(const std::string &path)
+void check_switch(const std::string &path, double radius_m)
 {
     Tracker tracker(path);
     const double start = 135 * deg2rad;
     for (int k = 0; k < 200; ++k)
-        tracker.track({plate(start)}, Time{} + k * 6ms);
-    Armor adjacent = plate(start + pi / 2);
+        tracker.track({plate(start, radius_m)}, Time{} + k * 6ms);
+    Armor adjacent = plate(start + pi / 2, radius_m);
     adjacent.yaw += 10 * deg2rad;
     const auto t = tracker.track({adjacent}, Time{} + 1200ms);
     check(t && t->state == TrackState::Tracking, "相邻板未通过关联");
@@ -251,7 +251,8 @@ void check_recovery(const std::string &path, int frames, Time::duration gap)
           "短时丢失后大创新观测未重新确认");
 }
 
-void check_fire(const std::string &path, int frames, double delay_ms, Time::duration max_gap)
+void check_fire(const std::string &path, int frames, double speed, double delay_ms,
+                Time::duration max_gap)
 {
     Tracker tracker(path);
     Aimer aimer(path);
@@ -262,7 +263,7 @@ void check_fire(const std::string &path, int frames, double delay_ms, Time::dura
         t += dt;
         const auto x =
             tracker.track(observed ? std::vector<Armor>{plate()} : std::vector<Armor>{}, t);
-        cmd = aimer.aim(x, 23.0, cmd.yaw, cmd.pitch, t);
+        cmd = aimer.aim(x, speed, cmd.yaw, cmd.pitch, t);
         return x;
     };
     step(true);
@@ -276,15 +277,21 @@ void check_fire(const std::string &path, int frames, double delay_ms, Time::dura
         step(true);
         check(cmd.aim_s == 0, "确认期间提前计时");
     }
-    // 相机断帧时中间没有空检测帧，恢复后仍能关联到原轨迹。
-    const auto resumed = step(true, 60ms);
-    check(resumed && resumed->state == TrackState::Tracking && !cmd.shoot && cmd.aim_s == 0,
-          "短时断帧后应保留轨迹并重新计时");
-    step(true, max_gap);
-    check(cmd.aim_s == std::chrono::duration<double>(max_gap).count(),
+    // 帧间隔上限可能超过 Tracker 的重确认时间。固定已确认目标，独立检查 Aimer 边界。
+    const auto stable = step(true);
+    check(stable && stable->state == TrackState::Tracking, "静止目标未确认");
+    Aimer isolated(path);
+    const auto at = [&](Time stamp)
+    { return isolated.aim(stable, speed, cmd.yaw, cmd.pitch, stamp); };
+    at(t);
+    const auto boundary = at(t + max_gap);
+    check(boundary.aim_s == std::chrono::duration<double>(max_gap).count(),
           "帧间隔恰好达上限时误清零");
-    step(true, max_gap + 1us);
-    check(!cmd.shoot && cmd.aim_s == 0, "短时断帧后沿用了部分对准时间");
+    const auto reset = at(t + max_gap * 2 + 1us);
+    check(!reset.shoot && reset.aim_s == 0, "短时断帧后沿用了部分对准时间");
+    // 重新建立对准起点，继续检查整条链路。
+    step(false);
+    step(true);
     for (int k = 1; k <= std::ceil(delay_ms / 6); ++k)
     {
         step(true);
@@ -304,7 +311,7 @@ void check_fire(const std::string &path, int frames, double delay_ms, Time::dura
     for (int k = 0; k < std::ceil(delay_ms / 6); ++k)
         step(true);
     check(cmd.shoot, "重捕后无法重新计时");
-    step(true, 60ms);
+    step(true, max_gap + 1us);
     check(!cmd.shoot && cmd.aim_s == 0, "断帧恢复后沿用上次开火状态");
     const auto restarted = step(true, 500ms);
     check(restarted && restarted->state == TrackState::Detecting && !cmd.shoot && cmd.aim_s == 0,
@@ -321,7 +328,7 @@ int main(int argc, char **argv)
     const auto config = YAML::LoadFile(argv[1]);
     const int frames = config["track_confirm_frames"].as<int>();
     check_geometry(argv[1]);
-    check_switch(argv[1]);
+    check_switch(argv[1], config["armor_radius"].as<double>() / 1000);
     check_alternatives(argv[1], frames);
     check_gates(argv[1]);
     const std::chrono::duration<double, std::milli> timeout(
@@ -332,6 +339,6 @@ int main(int argc, char **argv)
     check_lifecycle(argv[1], frames, std::chrono::round<Time::duration>(timeout));
     const std::chrono::duration<double, std::milli> max_gap(
         config["fire_max_frame_gap_ms"].as<double>());
-    check_fire(argv[1], frames, config["fire_delay_ms"].as<double>(),
-               std::chrono::round<Time::duration>(max_gap));
+    check_fire(argv[1], frames, config["bullet_speed"].as<double>(),
+               config["fire_delay_ms"].as<double>(), std::chrono::round<Time::duration>(max_gap));
 }
