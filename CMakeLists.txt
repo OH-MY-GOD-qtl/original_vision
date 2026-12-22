@@ -151,4 +151,9 @@ if(BUILD_TESTING)
   target_link_libraries(geometry_test PRIVATE detector solver tracker yaml-cpp)
   add_test(NAME geometry COMMAND geometry_test
     ${CMAKE_SOURCE_DIR}/configs/auto_aim.yaml ${CMAKE_SOURCE_DIR}/configs/geometry_test.yaml)
+
+  add_executable(video_detector_test test/detector/video_detector_test.cpp)
+  target_link_libraries(video_detector_test PRIVATE detector solver tracker aimer gimbal yaml-cpp)
+  add_test(NAME demo_video COMMAND video_detector_test
+    ${CMAKE_SOURCE_DIR}/configs/demo_video.yaml ${CMAKE_SOURCE_DIR}/assets/demo.avi)
 endif()
