@@ -8,8 +8,15 @@
 #include <Eigen/Core>
 
 #include "armor.hpp"
+#include "estimation/adaptive.hpp"
+#include "estimation/imm.hpp"
 #include "motion/prediction.hpp"
 #include "target.hpp"
+
+namespace YAML
+{
+class Node;
+}
 
 namespace vision
 {
@@ -42,6 +49,8 @@ class Tracker
     const TrackStats &stats() const { return stats_; }
 
   private:
+    explicit Tracker(const YAML::Node &yaml);
+
     TrackStats stats_;
     using Time = std::chrono::steady_clock::time_point;
     using Estimate = motion::Estimate;
@@ -55,8 +64,9 @@ class Tracker
     };
     Observation observe(const Estimate &estimate, const ArmorPose &armor, int i) const;
     bool correct(Estimate &estimate, const ArmorPose &armor, int i, double &log_likelihood) const;
+    bool has_acceleration() const;
+    double ca_weight() const;
     void start_motion();
-    static Estimate mix(const Estimate &cv, const Estimate &ca, double weight);
     bool initialize(const std::vector<Armor> &armors);
     void anchor(const Armor &first);
     void predict(double dt);
@@ -65,8 +75,9 @@ class Tracker
     Eigen::Matrix4d noise(const ArmorPose &armor) const;
     Target current() const;
 
-    Estimate estimate_, cv_, ca_;
-    double ca_weight_ = 0.0;
+    Estimate estimate_;
+    estimation::Imm imm_;
+    estimation::AdaptiveNoise adaptive_;
     Time last_{};
     Time last_seen_{};
     TrackState state_ = TrackState::Lost;
@@ -77,12 +88,7 @@ class Tracker
     enum class Model { CV, Adaptive, CA, IMM };
     double jerk_noise_;
     double angular_jerk_noise_;
-    double cv_to_ca_;
-    double ca_to_cv_;
     Model model_ = Model::CV;
-    double noise_scale_ = 1.0;
-    double adaptive_tau_;
-    double adaptive_max_;
     double process_noise_;
     double lateral_noise_;
     double depth_noise_;

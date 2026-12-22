@@ -11,9 +11,13 @@
 namespace vision
 {
 
-Tracker::Tracker(const std::string &config_path)
+Tracker::Tracker(const std::string &config_path) : Tracker(YAML::LoadFile(config_path)) {}
+
+Tracker::Tracker(const YAML::Node &yaml)
+    : imm_(yaml["track_cv_to_ca"].as<double>(), yaml["track_ca_to_cv"].as<double>()),
+      adaptive_(yaml["track_adaptive_tau_ms"].as<double>() / 1000.0,
+                yaml["track_adaptive_max_scale"].as<double>())
 {
-    const YAML::Node yaml = YAML::LoadFile(config_path);
     const auto positive = [&](const char *key)
     {
         const double value = yaml[key].as<double>();
@@ -32,12 +36,6 @@ Tracker::Tracker(const std::string &config_path)
         throw std::invalid_argument("未知运动模型 " + model);
     jerk_noise_ = positive("track_jerk_noise");
     angular_jerk_noise_ = positive("track_angular_jerk_noise");
-    cv_to_ca_ = positive("track_cv_to_ca");
-    ca_to_cv_ = positive("track_ca_to_cv");
-    adaptive_tau_ = positive("track_adaptive_tau_ms") / 1000.0;
-    adaptive_max_ = positive("track_adaptive_max_scale");
-    if (adaptive_max_ < 1)
-        throw std::invalid_argument("过程噪声倍率上限不得小于 1");
     process_noise_ = positive("track_process_noise");
     lateral_noise_ = positive("track_lateral_noise");
     depth_noise_ = positive("track_depth_noise");
@@ -72,7 +70,7 @@ Target Tracker::current() const
     Target target;
     target.acceleration = estimate_.acceleration.head<3>();
     target.alpha = estimate_.acceleration(3);
-    target.quality.ca_weight = ca_weight_;
+    target.quality.ca_weight = ca_weight();
     target.center = x.head<3>();
     target.velocity = x.segment<3>(3);
     target.theta = x(motion::Theta);
@@ -90,7 +88,7 @@ Target Tracker::current() const
                              quality.dy_sigma < geometry_ready_sigma_;
     quality.rotation_ready = quality.omega_sigma < rotation_ready_sigma_;
     quality.observed = stats_.accepted > 0;
-    quality.noise_scale = noise_scale_;
+    quality.noise_scale = adaptive_.scale;
     quality.nis = stats_.max_nis;
     return target;
 }
@@ -125,12 +123,7 @@ std::optional<Target> Tracker::track(const std::vector<Armor> &armors, Time t)
     last_ = t;
     const bool matched = associate(armors);
     if (model_ == Model::Adaptive)
-    {
-        // 四维创新，按本帧接受观测的平均 NIS 调整下一次预测。空帧向基准回落。
-        const double mean = matched ? stats_.nis_sum / stats_.accepted : 0.0;
-        const double desired = std::clamp(mean / 4.0, 1.0, adaptive_max_);
-        noise_scale_ += -std::expm1(-dt / adaptive_tau_) * (desired - noise_scale_);
-    }
+        adaptive_.update(dt, stats_.nis_sum, stats_.accepted);
     if (matched)
     {
         const double unseen = std::chrono::duration<double>(t - last_seen_).count();
@@ -198,7 +191,6 @@ bool Tracker::initialize(const std::vector<Armor> &armors)
 void Tracker::anchor(const Armor &first)
 {
     stats_.accepted = 1;
-    noise_scale_ = 1.0;
     unit_ = first.unit;
     estimate_ = {};
     auto &x = estimate_.x;
@@ -405,7 +397,7 @@ bool Tracker::correct(Estimate &estimate, const ArmorPose &armor, int i, double 
     const motion::Covariance posterior = A * P * A.transpose() + K * R * K.transpose();
     if (!posterior.allFinite())
         return false;
-    if (model_ == Model::CA || model_ == Model::IMM)
+    if (has_acceleration())
     {
         // 观测不直接依赖加速度，额外四行增益来自交叉协方差。
         const Eigen::Matrix4d gain = factor.solve(H * estimate.cross).transpose();

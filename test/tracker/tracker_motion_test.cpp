@@ -148,7 +148,7 @@ void check_acceleration(const std::string &config, const std::string &model)
 {
     Tracker tracker(config);
     std::chrono::steady_clock::time_point start{};
-    double sq = 0, weight = 0, min_weight = 1, max_weight = 0;
+    double sq = 0, min_weight = 1, max_weight = 0;
     for (int k = 0; k < 600; ++k)
     {
         const double t = k * 0.006;
@@ -168,7 +168,9 @@ void check_acceleration(const std::string &config, const std::string &model)
         if (!x || !x->quality.observed || !x->acceleration.allFinite() ||
             !std::isfinite(x->alpha) || !std::isfinite(x->quality.ca_weight))
             throw std::runtime_error("加速中断或模型状态无效");
-        weight = x->quality.ca_weight;
+        const double weight = x->quality.ca_weight;
+        if (model != "imm" && weight != (model == "ca" ? 1.0 : 0.0))
+            throw std::runtime_error("单模型 CA 权重错误");
         min_weight = std::min(min_weight, weight);
         max_weight = std::max(max_weight, weight);
         if (k >= 300)
@@ -180,7 +182,7 @@ void check_acceleration(const std::string &config, const std::string &model)
     const double error = std::sqrt(sq / 300);
     std::printf("%s accelerating 150ms %.2f mm, CA probability %.4f..%.4f\n",
                 model.c_str(), error * 1000, min_weight, max_weight);
-    if (error > 0.05 || (model == "ca" && (weight != 1 || error > 0.005)) ||
+    if (error > 0.05 || (model == "ca" && error > 0.005) ||
         (model == "imm" && !(0 < min_weight && min_weight < max_weight && max_weight < 1)))
         throw std::runtime_error("加速度外推或混合概率异常");
 }

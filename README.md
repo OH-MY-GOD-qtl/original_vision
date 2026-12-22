@@ -102,10 +102,10 @@ trtexec --onnx=assets/yolo/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx \
 
 #### 离线回归
 
-编译时启用 `BUILD_TESTING=ON`。下列 12 项由 CTest 运行，按需传入配置路径，无需相机、电控串口或推理引擎。单独运行时，把示例中的 `tracker_models` 换成表中任一 CTest 名称。
+编译时启用 `BUILD_TESTING=ON`。下列 13 项由 CTest 运行，按需传入配置路径，无需相机、电控串口或推理引擎。单独运行时，把示例中的 `tracker_models` 换成表中任一 CTest 名称。
 
 ```bash
-(cd build && ctest --output-on-failure)       # 全部 12 项回归
+(cd build && ctest --output-on-failure)       # 全部 13 项回归
 (cd build && ctest -V -R '^tracker_models$')  # 单独对照四种运动模型
 ```
 
@@ -117,6 +117,7 @@ trtexec --onnx=assets/yolo/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx \
 | `yaw_frame` | [yaw_frame_test.cpp](test/geometry/yaw_frame_test.cpp) | 双 yaw 坐标变换、相对角速度及大 yaw 接管时的保持与回摆。两轴同轴和接管条件均为仿真假设 |
 | `barrel` | [barrel_test.cpp](test/geometry/barrel_test.cpp) | 零偏差、仅安装角、仅偏心及两者组合的正反变换，检查无效解与配置维度 |
 | `tracker_regression` | [tracker_regression_test.cpp](test/tracker/tracker_regression_test.cpp) | 世界系观测关联、换板、丢失重建、重新确认与连续对准计时 |
+| `estimation` | [estimation_test.cpp](test/estimation/estimation_test.cpp) | 自适应倍率、IMM 分支交互、概率更新、跨界相位与重置 |
 | `prediction` | [prediction_test.cpp](test/motion/prediction_test.cpp) | 单独验证 CV、CA 的状态传播、交叉协方差和分步预测一致性 |
 | `tracker_motion` | [tracker_motion_test.cpp](test/tracker/tracker_motion_test.cpp) | 使用当前配置的运动模型回放启动、运动突变和目标交叉 |
 | `tracker_models` | [motion_models.cmake](test/tracker/motion_models.cmake) | 在构建目录生成配置副本，依次用 `cv`、`adaptive`、`ca`、`imm` 运行 `tracker_motion_test` |
@@ -204,7 +205,7 @@ Camera → Frame → Detector → Armor[] → Solver → Tracker → Target → 
 
 [运动预测接口](include/motion/prediction.hpp) 使用同一份联合状态，保留平移、自转和几何之间的交叉协方差。[匀速 CV](src/motion/cv.cpp) 和 [匀加速 CA](src/motion/ca.cpp) 编译为只依赖 Eigen 的 `motion` 静态库。
 
-[运动模型](src/tracker_motion.cpp) 默认用交互多模型（`imm`），融合 11 维匀速（`cv`）和 15 维匀加速（`ca`）两支估计。也可单独运行任一分支，或使用自适应过程噪声（`adaptive`）。可用上方的 `tracker_models` 回归对比持续加速和急停时的预测误差。
+[Tracker](src/tracker_motion.cpp) 选择模型并管理观测更新，静态库 `estimation` 负责两种估计策略。默认的 [IMM](src/estimation/imm.cpp) 在预测前混合 CV 和 CA 的初值，更新后按观测似然调整模型概率。两支对同一观测的校正都成功且概率有效时才一起提交。[Adaptive](src/estimation/adaptive.cpp) 根据本帧接受观测的平均 NIS 调整下一次 CV 预测的过程噪声倍率。也可单独运行 `cv` 或 `ca`，用 `tracker_models` 对比四种模式。输出的 `ca_weight` 在 CV 和 Adaptive 模式固定为 0，CA 模式固定为 1，IMM 模式取当前 CA 分支概率。
 
 **同帧出现多块板或重复框，如何关联？** 单目深度误差通常大于横向误差，因此只沿视线按解算方差放宽距离门限。通过门限后，用归一化创新平方（NIS）剔除异常观测，再按 `NIS + log(det(S))` 选最低分，避免高不确定度候选仅因 NIS 偏小而胜出。这里 `S` 是创新协方差。每个框、每个板号每帧最多更新一次。
 
@@ -264,4 +265,5 @@ Camera → Frame → Detector → Armor[] → Solver → Tracker → Target → 
 
 使用 C++17 和项目 [.clang-format](.clang-format)。每个核心模块对应同名静态库。模块间通过 [include/](include/) 中的共享类型和几何函数交互，相机 SDK 头文件仅在 [camera.cpp](src/camera.cpp) 与 [camera2.cpp](src/camera2.cpp) 中引入。
 
+- [Tracker](src/tracker.cpp) 从 `config_path` 读取一次 YAML，将参数传给 `motion` 和 `estimation`。这两个库不读配置文件，独立测试直接传入固定参数。
 - [omni_aim](apps/omni_aim.cpp) 等观察程序、测试和标定程序可按需使用共用工具。核心业务模块和生产入口 [auto_aim](apps/auto_aim.cpp) 不依赖绘图和 PlotJuggler 推送。

@@ -24,7 +24,7 @@ struct TrackQuality
     std::array<double, 2> radius_sigma{}; // m
     double dy_sigma = 0.0;                // m
     double omega_sigma = 0.0;             // 滤波器估计的 omega 标准差，rad/s
-    double ca_weight = 0.0;             // 匀加速模型后验概率
+    double ca_weight = 0.0;             // CA 权重，单模型固定为 0 或 1，IMM 按模型概率给出
     double noise_scale = 1.0;           // 下一帧预测的过程噪声倍率
     double nis = 0.0;                     // 本帧成功更新中的最大先验 NIS
     bool geometry_ready = false;

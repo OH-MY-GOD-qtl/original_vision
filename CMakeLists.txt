@@ -58,7 +58,10 @@ add_library(motion STATIC src/motion/cv.cpp src/motion/ca.cpp)
 target_include_directories(motion PUBLIC ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(motion PUBLIC Eigen3::Eigen)
 
-target_link_libraries(tracker PUBLIC motion)
+# 估计策略使用运动状态，无需相机、检测器或配置解析。
+add_library(estimation STATIC src/estimation/adaptive.cpp src/estimation/imm.cpp)
+target_link_libraries(estimation PUBLIC motion)
+target_link_libraries(tracker PUBLIC estimation)
 
 # 算法实现随所属模块编译，不额外暴露模块间依赖
 target_sources(detector PRIVATE src/lightbar_refine.cpp)
@@ -152,6 +155,10 @@ if(BUILD_TESTING)
   add_executable(tracker_regression_test test/tracker/tracker_regression_test.cpp)
   target_link_libraries(tracker_regression_test PRIVATE tracker aimer yaml-cpp)
   add_test(NAME tracker_regression COMMAND tracker_regression_test ${CMAKE_SOURCE_DIR}/configs/auto_aim.yaml)
+
+  add_executable(estimation_test test/estimation/estimation_test.cpp)
+  target_link_libraries(estimation_test PRIVATE estimation)
+  add_test(NAME estimation COMMAND estimation_test)
 
   add_executable(prediction_test test/motion/prediction_test.cpp)
   target_link_libraries(prediction_test PRIVATE motion)
