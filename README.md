@@ -87,11 +87,13 @@ trtexec --onnx=assets/yolo/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx \
 ./build/calibration/drag_fit configs/auto_aim.yaml 3,5 5,27  # 示例数据，每组为枪口到靶的距离(m),偏低量(mm)
 ```
 
-`capture` 和 `handeye_calib` 默认搜索全图。背景杂乱时，按住鼠标左键拖框，圈住完整棋盘并保留四周白边。黄框固定在图像上，移动棋盘后可重新框选，右键恢复全图。框选时仍持续取图。
+`burst_capture` 在预览时按 `q` 退出，按 `s` 开始连拍。开始后自动拍完 300 张，写入仓库的 `calibration/img/`。每次从 `1.jpg` 开始编号，**会覆盖同名照片**，请先移走需要保留的照片。
+
+`capture` 和 `handeye_calib` 默认搜索全图。背景杂乱时，按住鼠标左键拖框，圈住完整棋盘并保留四周白边。黄框固定在图像上，移动棋盘后可重新框选，右键恢复全图。拖框期间仍持续取图，松开鼠标后才接受采样。
 
 预览在半分辨率图上异步运行 SB 检测，丢弃已满 200 ms 的提示。正式采样和离线标定使用全分辨率 SB 高精度模式，失败后再做穷举搜索。框选只限定搜索区域，角点坐标始终相对于完整原图。
 
-`capture` 保存完整 JPG，框选时另存同名的 `.jpg.roi` 文件（原图像素 x、y、宽、高）。移动或删除照片时请一并处理。`camera_calib` 自动读取范围，旧图没有该文件时搜索全图。
+`capture` 保存完整 JPG，框选时另存同名的 `.jpg.roi` 文件（原图像素 x、y、宽、高）。范围写入失败时撤销本次保存。移动或删除照片时请一并处理。`camera_calib` 自动读取范围，旧图没有该文件时搜索全图，范围无效时跳过该图。
 
 棋盘静止后按 `s`，即使显示 `search` 也可尝试。程序会在后台复核按键时的原图，`checking` 期间不接受下一次保存。看到 `saved` 后再拍下一张，`not saved` 表示本次未保存。按 `q` 退出会等待当前任务完成。已有编号会跳过，不同标定批次请使用不同目录。
 
@@ -101,7 +103,7 @@ trtexec --onnx=assets/yolo/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx \
 
 #### 离线回归
 
-编译时启用 `BUILD_TESTING=ON`。下列 10 项由 CTest 传入配置路径，无需相机、电控串口或推理引擎。单独运行时，把示例中的 `tracker_models` 换成表中任一 CTest 名称。
+编译时启用 `BUILD_TESTING=ON`。下列 10 项由 CTest 运行，按需传入配置路径，无需相机、电控串口或推理引擎。单独运行时，把示例中的 `tracker_models` 换成表中任一 CTest 名称。
 
 ```bash
 (cd build && ctest --output-on-failure)       # 全部 10 项回归
@@ -110,7 +112,7 @@ trtexec --onnx=assets/yolo/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx \
 
 | CTest 名称 | 测试文件 | 验证内容 |
 |---|---|---|
-| `chessboard` | [chessboard_test.cpp](test/calibration/chessboard_test.cpp) | 暗光合成棋盘、框选范围读写与原图角点坐标 |
+| `chessboard` | [chessboard_test.cpp](test/calibration/chessboard_test.cpp) | 固定 11×8 内角点的暗光棋盘、框选范围读写、预览与采样的原图坐标 |
 | `geometry` | [geometry_test.cpp](test/geometry/geometry_test.cpp) | 两轴与相机外参变换、灯条精修、六自由度位姿、异常观测、协方差与带噪跟踪 |
 | `yaw_frame` | [yaw_frame_test.cpp](test/geometry/yaw_frame_test.cpp) | 双 yaw 坐标变换、相对角速度及大 yaw 接管时的保持与回摆。两轴同轴和接管条件均为仿真假设 |
 | `barrel` | [barrel_test.cpp](test/geometry/barrel_test.cpp) | 零偏差、仅安装角、仅偏心及两者组合的正反变换，检查无效解与配置维度 |
@@ -197,9 +199,9 @@ Camera → Frame → Detector → Armor[] → Solver → Tracker → Target → 
 
 **两个姿态的重投影误差接近，如何选解？** 平面 IPPE 给出候选位姿，[Gauss–Newton](src/solver_fit.cpp) 分别优化三维位置和三个姿态角，试探步使误差增大时减半回溯。标称倾角只在拟合后参与评分。首次建轨用单帧首选解，后续保留有效备选解供跟踪器结合历史判断。
 
-**目标旋转时，怎样在换板后保持轨迹连续？** [跟踪器](src/tracker.cpp) 用 11 维匀速扩展卡尔曼滤波器（EKF）估计圆心位置、速度、相位、角速度、两组半径和高度差。四块板按 90° 固定编号，对向板等高、等半径。换板时沿用同一条圆心轨迹。只看到一块静止板时，圆心和半径无法唯一确定，估计依赖初值。
+**目标旋转时，怎样在换板后保持轨迹连续？** [跟踪器](src/tracker.cpp) 用扩展卡尔曼滤波器（EKF）估计圆心位置、速度、相位、角速度、两组半径和高度差。四块板按 90° 固定编号，对向板等高、等半径。换板时沿用同一条圆心轨迹。只看到一块静止板时，圆心和半径无法唯一确定，估计依赖初值。
 
-[运动模型](src/tracker_motion.cpp) 默认用交互多模型（`imm`），另有匀速（`cv`）、自适应过程噪声（`adaptive`）和匀加速（`ca`）。可用上方的 `tracker_models` 回归对比持续加速和急停时的预测误差。
+[运动模型](src/tracker_motion.cpp) 默认用交互多模型（`imm`），融合 11 维匀速（`cv`）和 15 维匀加速（`ca`）两支估计。也可单独运行任一分支，或使用自适应过程噪声（`adaptive`）。可用上方的 `tracker_models` 回归对比持续加速和急停时的预测误差。
 
 **同帧出现多块板或重复框，如何关联？** 单目深度误差通常大于横向误差，因此只沿视线按解算方差放宽距离门限。通过门限后，用归一化创新平方（NIS）剔除异常观测，再按 `NIS + log(det(S))` 选最低分，避免高不确定度候选仅因 NIS 偏小而胜出。这里 `S` 是创新协方差。每个框、每个板号每帧最多更新一次。
 

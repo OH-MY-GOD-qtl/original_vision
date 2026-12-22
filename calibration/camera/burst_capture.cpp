@@ -1,4 +1,4 @@
-// 标定：预览画面，按 s 开始按固定间隔连拍，按 q 退出
+// 标定：预览时按 q 退出，按 s 开始定时连拍，拍满 300 张自动退出
 // 用法：./build/calibration/burst_capture configs/auto_aim.yaml
 #include <chrono>
 #include <cstdio>
