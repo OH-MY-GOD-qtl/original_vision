@@ -102,11 +102,11 @@ trtexec --onnx=assets/yolo/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx \
 
 #### 离线回归
 
-编译时启用 `BUILD_TESTING=ON`。下列 13 项由 CTest 运行，按需传入配置路径，无需相机、电控串口或推理引擎。单独运行时，把示例中的 `tracker_models` 换成表中任一 CTest 名称。
+编译时启用 `BUILD_TESTING=ON`。下列 15 项由 CTest 运行，按需传入配置路径，无需相机、电控串口或推理引擎。单独运行时，把示例中的 `tracker_models` 换成表中任一 CTest 名称。
 
 ```bash
-(cd build && ctest --output-on-failure)       # 全部 13 项回归
-(cd build && ctest -V -R '^tracker_models$')  # 单独对照四种运动模型
+(cd build && ctest --output-on-failure)       # 全部 15 项回归
+(cd build && ctest -V -R '^tracker_models$')  # 四种平移策略和三种自转设置
 ```
 
 | CTest 名称 | 测试文件 | 验证内容 |
@@ -118,12 +118,32 @@ trtexec --onnx=assets/yolo/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx \
 | `barrel` | [barrel_test.cpp](test/geometry/barrel_test.cpp) | 零偏差、仅安装角、仅偏心及两者组合的正反变换，检查无效解与配置维度 |
 | `tracker_regression` | [tracker_regression_test.cpp](test/tracker/tracker_regression_test.cpp) | 世界系观测关联、换板、丢失重建、重新确认与连续对准计时 |
 | `estimation` | [estimation_test.cpp](test/estimation/estimation_test.cpp) | 自适应倍率、IMM 分支交互、概率更新、跨界相位与重置 |
-| `prediction` | [prediction_test.cpp](test/motion/prediction_test.cpp) | 单独验证 CV、CA 的状态传播、交叉协方差和分步预测一致性 |
+| `prediction` | [prediction_test.cpp](test/motion/prediction_test.cpp) | 验证 CV、CA 分步传播、平移与自转混合组合、交叉协方差和步长一致性 |
+| `motion_benchmark` | [motion_benchmark.cpp](test/motion/motion_benchmark.cpp) | 用 `--check` 校验位姿校正解析解、Singer 分步传播、独立概率与倍率、十组轨迹的协方差分解和统计量 |
+| `filter_comparison` | [filter_comparison.cpp](test/motion/filter_comparison.cpp) | 二维小车联合 EKF、换算中心的联合 KF 与独立 KF，校验零偏置等价性与非零偏置相关项 |
 | `tracker_motion` | [tracker_motion_test.cpp](test/tracker/tracker_motion_test.cpp) | 使用当前配置的运动模型回放启动、运动突变和目标交叉 |
-| `tracker_models` | [motion_models.cmake](test/tracker/motion_models.cmake) | 在构建目录生成配置副本，依次用 `cv`、`adaptive`、`ca`、`imm` 运行 `tracker_motion_test` |
+| `tracker_models` | [tracker_motion_test.cpp](test/tracker/tracker_motion_test.cpp) | `--models` 用 yaml-cpp 在内存中克隆配置，验证四组跟随策略、八组固定自转组合、旧配置兼容与非法配置拒绝 |
 | `omni_view` | [omni_view_test.cpp](test/omni/omni_view_test.cpp) | 合成双路图像、帧龄、异步到帧和后视连续确认 |
 | `omni_controller` | [omni_controller_test.cpp](test/omni/omni_controller_test.cpp) | 前视抢占、模拟转向回执、冷却和超时故障 |
 | `omni_serial` | [omni_serial_test.cpp](test/omni/omni_serial_test.cpp) | 用伪终端模拟电控，检查姿态回传时效和串口只读行为 |
+
+直接运行 `./build/tracker_motion_test configs/auto_aim.yaml` 回放当前配置。追加 `--models` 对照全部组合。两种方式都只读输入文件，测试不会生成 `motion_*.yaml`。
+
+#### 离线运动模型对比
+
+在仓库根目录运行。每条轨迹 6 秒、50 Hz，使用 12 个固定种子。两项测试均支持 `--per-seed` 逐次输出，也可用 `--check` 运行单种子回归。
+
+```bash
+cmake -S . -B build/bench-release -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+cmake --build build/bench-release --target motion_benchmark filter_comparison -j4
+build/bench-release/motion_benchmark > build/motion.csv
+build/bench-release/filter_comparison > build/filter-comparison.csv
+```
+
+- [motion_benchmark](test/motion/motion_benchmark.cpp) 直接观测三维中心和朝向。除四种原有策略外，对照高过程噪声 CA、Singer、独立 IMM 概率和独立 Adaptive 倍率。`nees3` 统计三维位置。
+- [filter_comparison](test/motion/filter_comparison.cpp) 模拟二维小车中心和前向偏置定位点。用 `joint_center` 和 `independent_kf` 比较相同中心换算下保留或舍弃测量互相关的影响。`nees3` 统计平面位置和朝向。
+
+配对时按场景、偏置（如有）和种子对齐，比较位置与朝向 RMSE。以上实验参数独立于生产配置。需要验证观测关联和换板时运行 `tracker_models`。
 
 #### 上机测试
 
@@ -203,7 +223,17 @@ Camera → Frame → Detector → Armor[] → Solver → Tracker → Target → 
 
 **目标旋转时，怎样在换板后保持轨迹连续？** [跟踪器](src/tracker.cpp) 用扩展卡尔曼滤波器（EKF）估计圆心位置、速度、相位、角速度、两组半径和高度差。四块板按 90° 固定编号，对向板等高、等半径。换板时沿用同一条圆心轨迹。只看到一块静止板时，圆心和半径无法唯一确定，估计依赖初值。
 
-[运动预测接口](include/motion/prediction.hpp) 使用同一份联合状态，保留平移、自转和几何之间的交叉协方差。[匀速 CV](src/motion/cv.cpp) 和 [匀加速 CA](src/motion/ca.cpp) 编译为只依赖 Eigen 的 `motion` 静态库。
+[运动预测接口](include/motion/prediction.hpp) 分别接收平移和自转的单轴预测参数。[CV](src/motion/cv.cpp)、[CA](src/motion/ca.cpp) 和 [Singer](src/motion/singer.cpp) 各自计算一步的转移参数和过程噪声。[联合预测](src/motion/prediction.cpp) 将平移参数用于三个空间轴，自转参数用于相位和角速度。两部分步长必须一致。几何量保持恒定，它和运动状态之间的交叉协方差随预测传播。以上实现编译到只依赖 Eigen 的 `motion` 静态库。
+
+[跟踪配置](configs/auto_aim.yaml) 的 `track_motion_model` 选择平移策略，自转用 `track_rotation_model` 单独配置。缺省值为 `follow`。所有组合都保留联合观测更新。
+
+| 自转设置 | 预测行为 |
+|---|---|
+| `follow` | 沿用原行为，跟随平移分支的 CV 或 CA，Adaptive 的倍率同时作用于平移和自转 |
+| `cv` | 固定匀角速度，使用基础角噪声 |
+| `ca` | 固定匀角加速度，使用角加加速度谱密度 |
+
+建轨时，[Tracker](src/tracker_motion.cpp) 按各分支的平移和自转方程生成完整初值。[Imm::reset](src/estimation/imm.cpp) 接收两份状态与协方差，恢复稳态模型概率。固定自转模型时，IMM 两支共用同一种自转方程，`ca_weight` 描述平移。Adaptive 仍依据四维观测的联合 NIS 更新倍率，倍率只用于平移。Singer、分开的两组 IMM 概率和两组自适应倍率仅用于离线实验。
 
 [Tracker](src/tracker_motion.cpp) 选择模型并管理观测更新，静态库 `estimation` 负责两种估计策略。默认的 [IMM](src/estimation/imm.cpp) 在预测前混合 CV 和 CA 的初值，更新后按观测似然调整模型概率。两支对同一观测的校正都成功且概率有效时才一起提交。[Adaptive](src/estimation/adaptive.cpp) 根据本帧接受观测的平均 NIS 调整下一次 CV 预测的过程噪声倍率。也可单独运行 `cv` 或 `ca`，用 `tracker_models` 对比四种模式。输出的 `ca_weight` 在 CV 和 Adaptive 模式固定为 0，CA 模式固定为 1，IMM 模式取当前 CA 分支概率。
 
