@@ -31,6 +31,11 @@ template <typename Strategy> void expect_invalid(double first, double second)
 void check_adaptive()
 {
     estimation::AdaptiveNoise noise{1.0, 3.0};
+    auto xyz = noise, yaw = noise;
+    xyz.update(0.2, 6, 1, 3);
+    yaw.update(0.2, 2, 1, 1);
+    if (xyz.scale != yaw.scale || xyz.scale <= 1)
+        throw std::runtime_error("相同归一化新息产生不同倍率");
     const double half_life = std::log(2.0);
     noise.update(half_life, 16, 2);
     if (std::abs(noise.scale - 1.5) > 1e-12)
