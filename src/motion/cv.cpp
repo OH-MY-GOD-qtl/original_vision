@@ -2,26 +2,17 @@
 
 namespace vision::motion
 {
+AxisStep cv_step(double dt, double q)
+{
+    AxisStep step{dt, Eigen::Vector3d::Zero(), Eigen::Matrix3d::Zero()};
+    step.noise(0, 0) = q * dt * dt * dt / 3;
+    step.noise(0, 1) = step.noise(1, 0) = q * dt * dt / 2;
+    step.noise(1, 1) = q * dt;
+    return step;
+}
 
 void predict_cv(Estimate &e, double dt, double linear_noise, double angular_noise)
 {
-    Covariance F = Covariance::Identity();
-    Covariance Q = Covariance::Zero();
-    const auto advance = [&](int pos, int vel, double q)
-    {
-        F(pos, vel) = dt;
-        Q(pos, pos) = q * dt * dt * dt / 3;
-        Q(pos, vel) = Q(vel, pos) = q * dt * dt / 2;
-        Q(vel, vel) = q * dt;
-    };
-    for (int i = 0; i < 3; ++i)
-        advance(i, i + 3, linear_noise);
-    advance(Theta, Omega, angular_noise);
-    e.x = F * e.x;
-    e.P = F * e.P * F.transpose() + Q;
-    e.acceleration.setZero();
-    e.cross.setZero();
-    e.variance.setZero();
+    predict(e, cv_step(dt, linear_noise), cv_step(dt, angular_noise));
 }
-
 } // namespace vision::motion

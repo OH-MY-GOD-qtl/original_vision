@@ -54,7 +54,7 @@ foreach(module ${MODULES})
 endforeach()
 
 # 运动预测只依赖 Eigen，模型选择和多模型交互由 Tracker 管理。
-add_library(motion STATIC src/motion/cv.cpp src/motion/ca.cpp)
+add_library(motion STATIC src/motion/prediction.cpp src/motion/cv.cpp src/motion/ca.cpp src/motion/singer.cpp)
 target_include_directories(motion PUBLIC ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(motion PUBLIC Eigen3::Eigen)
 
