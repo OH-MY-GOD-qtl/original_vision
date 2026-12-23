@@ -36,12 +36,11 @@ Imm::Imm(double cv_to_ca, double ca_to_cv) : cv_to_ca_(cv_to_ca), ca_to_cv_(ca_t
         throw std::invalid_argument("IMM 转移率必须为正且总和有限");
 }
 
-void Imm::reset(const Estimate &initial)
+void Imm::reset(const Estimate &cv_initial, const Estimate &ca_initial)
 {
     ca_weight = cv_to_ca_ / (cv_to_ca_ + ca_to_cv_);
-    cv = ca = initial;
-    // CV 不估计加速度，只有 CA 继承建轨时的加速度方差。
-    cv.variance.setZero();
+    cv = cv_initial;
+    ca = ca_initial;
 }
 
 void Imm::interact(double dt)

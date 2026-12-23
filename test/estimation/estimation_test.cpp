@@ -48,12 +48,35 @@ void check_adaptive()
         throw std::runtime_error("空帧未向基准回落");
 }
 
+void check_reset()
+{
+    motion::Estimate cv, ca;
+    // 两支都使用匀角加速度，平移先验不同。保留非零交叉项以检测隐式清零。
+    cv.variance(3, 3) = 2;
+    cv.cross(motion::Omega, 3) = 0.25;
+    cv.acceleration(3) = 0.5;
+    ca = cv;
+    ca.variance.diagonal().head<3>().setConstant(4);
+    ca.x(0) = 1;
+    ca.P(0, 0) = 3;
+
+    estimation::Imm imm{1, 3};
+    imm.reset(cv, ca);
+    const auto fused = imm.fused();
+    if (imm.cv.x != cv.x || imm.ca.x != ca.x || imm.cv.P != cv.P || imm.ca.P != ca.P ||
+        imm.cv.acceleration != cv.acceleration || imm.ca.acceleration != ca.acceleration ||
+        imm.cv.cross != cv.cross || imm.ca.cross != ca.cross ||
+        imm.cv.variance != cv.variance || imm.ca.variance != ca.variance ||
+        fused.variance(3, 3) != 2 || fused.variance(0, 0) != 1)
+        throw std::runtime_error("IMM 重置改变了调用方提供的分支先验");
+}
+
 void check_imm()
 {
-    motion::Estimate initial;
-    initial.variance.setIdentity();
+    motion::Estimate cv, ca;
+    ca.variance.setIdentity();
     estimation::Imm imm{1, 3};
-    imm.reset(initial);
+    imm.reset(cv, ca);
     if (imm.ca_weight != 0.25 || !imm.cv.variance.isZero() ||
         !imm.fused().variance.isApprox(0.25 * Eigen::Matrix4d::Identity()))
         throw std::runtime_error("IMM 初始概率或加速度方差错误");
@@ -76,7 +99,7 @@ void check_imm()
     if (std::abs(imm.ca_weight - 0.375) > 1e-12 || std::abs(imm.cv.x(0) - 0.6) > 1e-12 ||
         std::abs(imm.ca.x(0) - 5.0 / 3) > 1e-12)
         throw std::runtime_error("交互初值或先验概率错误");
-    imm.reset(initial);
+    imm.reset(cv, ca);
     if (imm.ca_weight != 0.25 || !imm.fused().x.isZero())
         throw std::runtime_error("新轨迹继承了旧分支");
 }
@@ -89,5 +112,6 @@ int main()
     expect_invalid<estimation::Imm>(-1, 3);
     expect_invalid<estimation::Imm>(1, std::numeric_limits<double>::infinity());
     check_adaptive();
+    check_reset();
     check_imm();
 }

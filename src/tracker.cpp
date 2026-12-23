@@ -34,6 +34,16 @@ Tracker::Tracker(const YAML::Node &yaml)
         model_ = Model::IMM;
     else if (model != "cv")
         throw std::invalid_argument("未知运动模型 " + model);
+    if (const auto rotation = yaml["track_rotation_model"])
+    {
+        const auto name = rotation.as<std::string>();
+        if (name == "cv")
+            rotation_ = Rotation::CV;
+        else if (name == "ca")
+            rotation_ = Rotation::CA;
+        else if (name != "follow")
+            throw std::invalid_argument("未知自转模型 " + name);
+    }
     jerk_noise_ = positive("track_jerk_noise");
     angular_jerk_noise_ = positive("track_angular_jerk_noise");
     process_noise_ = positive("track_process_noise");

@@ -165,12 +165,10 @@ if(BUILD_TESTING)
   add_test(NAME prediction COMMAND prediction_test)
 
   add_executable(tracker_motion_test test/tracker/tracker_motion_test.cpp)
-  target_link_libraries(tracker_motion_test PRIVATE tracker statistics)
+  target_link_libraries(tracker_motion_test PRIVATE tracker statistics yaml-cpp)
   add_test(NAME tracker_motion COMMAND tracker_motion_test ${CMAKE_SOURCE_DIR}/configs/auto_aim.yaml)
-
-  add_test(NAME tracker_models COMMAND ${CMAKE_COMMAND}
-    -DCONFIG=${CMAKE_SOURCE_DIR}/configs/auto_aim.yaml -DTEST=$<TARGET_FILE:tracker_motion_test>
-    -P ${CMAKE_SOURCE_DIR}/test/tracker/motion_models.cmake)
+  add_test(NAME tracker_models COMMAND tracker_motion_test
+    ${CMAKE_SOURCE_DIR}/configs/auto_aim.yaml --models)
 
   add_executable(geometry_test test/geometry/geometry_test.cpp)
   target_include_directories(geometry_test PRIVATE calibration/tracker)

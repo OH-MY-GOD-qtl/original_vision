@@ -41,6 +41,7 @@ class Tracker
 {
   public:
     explicit Tracker(const std::string &config_path);
+    explicit Tracker(const YAML::Node &yaml);
 
     // Lost 返回空，其余状态随目标传给下游，只有 Tracking 表示已确认且本帧有观测。
     std::optional<Target> track(const std::vector<Armor> &armors,
@@ -49,11 +50,12 @@ class Tracker
     const TrackStats &stats() const { return stats_; }
 
   private:
-    explicit Tracker(const YAML::Node &yaml);
-
     TrackStats stats_;
     using Time = std::chrono::steady_clock::time_point;
     using Estimate = motion::Estimate;
+
+    enum class Model { CV, Adaptive, CA, IMM };
+    enum class Rotation { Follow, CV, CA };
 
     struct Observation
     {
@@ -64,6 +66,7 @@ class Tracker
     };
     Observation observe(const Estimate &estimate, const ArmorPose &armor, int i) const;
     bool correct(Estimate &estimate, const ArmorPose &armor, int i, double &log_likelihood) const;
+    bool angular_ca(Model branch) const;
     bool has_acceleration() const;
     double ca_weight() const;
     void start_motion();
@@ -85,7 +88,7 @@ class Tracker
     bool establishing_ = false; // 首次建轨需要独立的单帧解支持，遮挡后的重确认沿用已有板号
     int unit_ = 0;
 
-    enum class Model { CV, Adaptive, CA, IMM };
+    Rotation rotation_ = Rotation::Follow;
     double jerk_noise_;
     double angular_jerk_noise_;
     Model model_ = Model::CV;

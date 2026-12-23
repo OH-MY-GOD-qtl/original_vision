@@ -13,7 +13,8 @@ struct Imm
     motion::Estimate cv, ca;
     double ca_weight = 0.0;
 
-    void reset(const motion::Estimate &initial);
+    // 调用方提供两支完整的初值。重置时原样接收状态与协方差，并恢复稳态概率。
+    void reset(const motion::Estimate &cv_initial, const motion::Estimate &ca_initial);
     void interact(double dt); // 按先验概率混合两支，供各自的运动模型预测
     bool reweight(double log_cv, double log_ca);
     motion::Estimate fused() const;
