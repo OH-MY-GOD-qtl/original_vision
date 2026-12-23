@@ -168,6 +168,10 @@ if(BUILD_TESTING)
   target_link_libraries(motion_benchmark PRIVATE estimation statistics)
   add_test(NAME motion_benchmark COMMAND motion_benchmark --check)
 
+  add_executable(filter_comparison test/motion/filter_comparison.cpp)
+  target_link_libraries(filter_comparison PRIVATE motion)
+  add_test(NAME filter_comparison COMMAND filter_comparison --check)
+
   add_executable(tracker_motion_test test/tracker/tracker_motion_test.cpp)
   target_link_libraries(tracker_motion_test PRIVATE tracker statistics yaml-cpp)
   add_test(NAME tracker_motion COMMAND tracker_motion_test ${CMAKE_SOURCE_DIR}/configs/auto_aim.yaml)
