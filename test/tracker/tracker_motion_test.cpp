@@ -239,6 +239,7 @@ void check_acceleration(const YAML::Node &config, const std::string &model,
 void check_adaptive(const YAML::Node &config, const std::string &model)
 {
     using namespace std::chrono_literals;
+    constexpr auto interval = 6ms;
     Tracker tracker(config);
     std::chrono::steady_clock::time_point t{};
     Armor a;
@@ -246,16 +247,29 @@ void check_adaptive(const YAML::Node &config, const std::string &model)
     a.xyz = {0, 0, 3};
     a.yaw = pi;
     for (int k = 0; k < 150; ++k)
-        tracker.track({a}, t += 6ms);
+        tracker.track({a}, t += interval);
     a.yaw += 16 * deg2rad;
-    const auto hit = tracker.track({a}, t += 6ms);
+    const auto hit = tracker.track({a}, t += interval);
     if (!hit || !hit->quality.observed || hit->quality.nis <= 4 ||
         (hit->quality.noise_scale > 1) != (model == "adaptive"))
         throw std::runtime_error("创新与噪声倍率不符");
     a.xyz.y() = 2;
-    const auto miss = tracker.track({a}, t += 6ms);
+    const auto miss = tracker.track({a}, t += interval);
     if (!miss || miss->quality.observed || miss->quality.noise_scale > hit->quality.noise_scale)
         throw std::runtime_error("异常值放大了过程噪声");
+    // 本帧没有校正，CV 角速度方差的增量应为 q·dt，仅 follow 继承上一帧倍率。
+    const auto rotation = config["track_rotation_model"].as<std::string>();
+    if (model == "adaptive" && rotation != "ca")
+    {
+        const double scale = rotation == "follow" ? hit->quality.noise_scale : 1.0;
+        const double q = config["track_rotation_noise"].as<double>();
+        const double dt = std::chrono::duration<double>(interval).count();
+        const double before = hit->quality.omega_sigma;
+        const double after = miss->quality.omega_sigma;
+        const double expected = before * before + q * scale * dt;
+        if (!std::isfinite(after) || std::abs(after * after - expected) > 1e-10 * expected)
+            throw std::runtime_error("自转 CV 的角速度方差增量与倍率设置不符");
+    }
     const auto fresh = tracker.track({a}, t += reset_gap(config));
     if (!fresh || fresh->quality.noise_scale != 1)
         throw std::runtime_error("新轨迹继承了自适应过程噪声");

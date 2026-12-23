@@ -122,7 +122,7 @@ trtexec --onnx=assets/yolo/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx \
 | `motion_benchmark` | [motion_benchmark.cpp](test/motion/motion_benchmark.cpp) | 用 `--check` 校验位姿校正解析解、Singer 分步传播、独立概率与倍率、十组轨迹的协方差分解和统计量 |
 | `filter_comparison` | [filter_comparison.cpp](test/motion/filter_comparison.cpp) | 二维小车联合 EKF、换算中心的联合 KF 与独立 KF，校验零偏置等价性与非零偏置相关项 |
 | `tracker_motion` | [tracker_motion_test.cpp](test/tracker/tracker_motion_test.cpp) | 使用当前配置的运动模型回放启动、运动突变和目标交叉 |
-| `tracker_models` | [tracker_motion_test.cpp](test/tracker/tracker_motion_test.cpp) | `--models` 用 yaml-cpp 在内存中克隆配置，验证四组跟随策略、八组固定自转组合、旧配置兼容与非法配置拒绝 |
+| `tracker_models` | [tracker_motion_test.cpp](test/tracker/tracker_motion_test.cpp) | `--models` 用 yaml-cpp 在内存中克隆配置，验证四组跟随策略、八组固定自转组合、Adaptive 倍率作用范围及配置兼容性 |
 | `omni_view` | [omni_view_test.cpp](test/omni/omni_view_test.cpp) | 合成双路图像、帧龄、异步到帧和后视连续确认 |
 | `omni_controller` | [omni_controller_test.cpp](test/omni/omni_controller_test.cpp) | 前视抢占、模拟转向回执、冷却和超时故障 |
 | `omni_serial` | [omni_serial_test.cpp](test/omni/omni_serial_test.cpp) | 用伪终端模拟电控，检查姿态回传时效和串口只读行为 |
