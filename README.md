@@ -118,7 +118,7 @@ trtexec --onnx=assets/yolo/Infantry-v8n-fp16-20260726-D1.8w-B16.onnx \
 | `barrel` | [barrel_test.cpp](test/geometry/barrel_test.cpp) | 零偏差、仅安装角、仅偏心及两者组合的正反变换，检查无效解与配置维度 |
 | `tracker_regression` | [tracker_regression_test.cpp](test/tracker/tracker_regression_test.cpp) | 世界系观测关联、换板、丢失重建、重新确认与连续对准计时 |
 | `estimation` | [estimation_test.cpp](test/estimation/estimation_test.cpp) | 自适应倍率、IMM 分支交互、概率更新、跨界相位与重置 |
-| `prediction` | [prediction_test.cpp](test/motion/prediction_test.cpp) | 验证 CV、CA 分步传播、平移与自转混合组合、交叉协方差和步长一致性 |
+| `prediction` | [prediction_test.cpp](test/motion/prediction_test.cpp) | 验证 CV、CA 分步传播、混合模型交叉协方差、Singer 长步长方差与非法参数拒绝 |
 | `motion_benchmark` | [motion_benchmark.cpp](test/motion/motion_benchmark.cpp) | 用 `--check` 校验位姿校正解析解、Singer 分步传播、独立概率与倍率、十组轨迹的协方差分解和统计量 |
 | `filter_comparison` | [filter_comparison.cpp](test/motion/filter_comparison.cpp) | 二维小车联合 EKF、换算中心的联合 KF 与独立 KF，校验零偏置等价性与非零偏置相关项 |
 | `tracker_motion` | [tracker_motion_test.cpp](test/tracker/tracker_motion_test.cpp) | 使用当前配置的运动模型回放启动、运动突变和目标交叉 |

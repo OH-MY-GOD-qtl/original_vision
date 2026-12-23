@@ -1,5 +1,6 @@
 // 离线运动模型回归：检查均值、几何交叉协方差和不同步长下的传播一致性。
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 
 #include "motion/prediction.hpp"
@@ -52,6 +53,53 @@ static void check_mixed(vision::motion::Estimate initial)
     throw std::runtime_error("未拒绝不同步长的联合预测");
 }
 
+static void check_singer()
+{
+    using namespace vision::motion;
+    constexpr double tau = 0.2, q = 40;
+    for (double t : {0.0, 0.02, 0.2, 1.0, 2.0, 4.0})
+    {
+        const auto step = singer_step(t, tau, q);
+        const double expected = -0.5 * q * tau * std::expm1(-2 * t / tau);
+        if (!step.noise.allFinite() || std::abs(step.noise(2, 2) - expected) > 1e-11)
+            throw std::runtime_error("Singer 加速度方差与解析解不符");
+    }
+
+    const auto first = singer_step(1.3, tau, q);
+    const auto second = singer_step(2.7, tau, q);
+    Eigen::Matrix3d F = Eigen::Matrix3d::Identity();
+    F(0, 1) = second.dt;
+    F.col(2) = second.acceleration;
+    const Eigen::Matrix3d combined = F * first.noise * F.transpose() + second.noise;
+    if (!combined.isApprox(singer_step(4, tau, q).noise, 1e-11))
+        throw std::runtime_error("Singer 不等步长合并后协方差不一致");
+
+    const auto slow = singer_step(0.02, 1e15, q);
+    const auto ca = ca_step(0.02, q);
+    if (!slow.acceleration.isApprox(ca.acceleration) || !slow.noise.isApprox(ca.noise))
+        throw std::runtime_error("Singer 长相关时间极限与 CA 不一致");
+
+    const auto reject = [](double dt, double correlation, double density)
+    {
+        try
+        {
+            singer_step(dt, correlation, density);
+        }
+        catch (const std::invalid_argument &)
+        {
+            return;
+        }
+        throw std::runtime_error("Singer 接受了无效参数");
+    };
+    reject(-0.02, tau, q);
+    reject(std::numeric_limits<double>::infinity(), tau, q);
+    reject(0.02, 0, q);
+    reject(0.02, -tau, q);
+    reject(0.02, std::numeric_limits<double>::infinity(), q);
+    reject(0.02, tau, -q);
+    reject(0.02, tau, std::numeric_limits<double>::quiet_NaN());
+}
+
 int main()
 {
     using namespace vision::motion;
@@ -63,6 +111,7 @@ int main()
     initial.cross(R0, 0) = 0.5;
 
     check_mixed(initial);
+    check_singer();
 
     auto cv = initial;
     predict_cv(cv, 0.5, 2, 4);
