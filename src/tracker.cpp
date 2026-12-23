@@ -13,44 +13,61 @@ namespace vision
 
 Tracker::Tracker(const std::string &config_path) : Tracker(YAML::LoadFile(config_path)) {}
 
-Tracker::Tracker(const YAML::Node &yaml)
-    : imm_(yaml["track_cv_to_ca"].as<double>(), yaml["track_ca_to_cv"].as<double>()),
-      adaptive_(yaml["track_adaptive_tau_ms"].as<double>() / 1000.0,
-                yaml["track_adaptive_max_scale"].as<double>())
+namespace
 {
-    const auto positive = [&](const char *key)
+double positive_value(const YAML::Node &yaml, const char *key)
+{
+    const double value = yaml[key].as<double>();
+    if (!(value > 0 && std::isfinite(value)))
+        throw std::invalid_argument(std::string(key) + " 必须为有限正数");
+    return value;
+}
+
+estimation::AxisConfig axis_config(const std::string &name, motion::AxisNoise noise,
+                                   estimation::Transition transition, bool angular)
+{
+    using estimation::Strategy;
+    using motion::Model;
+    if (name == "cv" || name == "ca")
+        return {Strategy::Fixed, name == "ca" ? Model::CA : Model::CV, noise, transition};
+    if (name == "imm")
+        return {Strategy::IMM, Model::CV, noise, transition};
+    if (angular && name == "follow")
+        return {Strategy::Follow, Model::CV, noise, transition};
+    if (!angular && name == "adaptive")
+        return {Strategy::Adaptive, Model::CV, noise, transition};
+    throw std::invalid_argument((angular ? "未知自转模型 " : "未知运动模型 ") + name);
+}
+
+estimation::MotionFilter motion_filter(const YAML::Node &yaml)
+{
+    const double to_ca = positive_value(yaml, "track_cv_to_ca");
+    const double to_cv = positive_value(yaml, "track_ca_to_cv");
+    const auto linear = axis_config(yaml["track_motion_model"].as<std::string>(),
+                                    {positive_value(yaml, "track_process_noise"),
+                                     positive_value(yaml, "track_jerk_noise")},
+                                    {to_ca, to_cv}, false);
+    const auto rate = [&](const char *key, double fallback)
     {
-        const double value = yaml[key].as<double>();
-        if (!(value > 0 && std::isfinite(value)))
-            throw std::invalid_argument(std::string(key) + " 必须为有限正数");
-        return value;
+        return yaml[key] ? positive_value(yaml, key) : fallback;
     };
-    const auto model = yaml["track_motion_model"].as<std::string>();
-    if (model == "adaptive")
-        model_ = Model::Adaptive;
-    else if (model == "ca")
-        model_ = Model::CA;
-    else if (model == "imm")
-        model_ = Model::IMM;
-    else if (model != "cv")
-        throw std::invalid_argument("未知运动模型 " + model);
-    if (const auto rotation = yaml["track_rotation_model"])
-    {
-        const auto name = rotation.as<std::string>();
-        if (name == "cv")
-            rotation_ = Rotation::CV;
-        else if (name == "ca")
-            rotation_ = Rotation::CA;
-        else if (name != "follow")
-            throw std::invalid_argument("未知自转模型 " + name);
-    }
-    jerk_noise_ = positive("track_jerk_noise");
-    angular_jerk_noise_ = positive("track_angular_jerk_noise");
-    process_noise_ = positive("track_process_noise");
+    const auto rotation = yaml["track_rotation_model"];
+    const auto angular = axis_config(
+        rotation ? rotation.as<std::string>() : "follow",
+        {positive_value(yaml, "track_rotation_noise"),
+         positive_value(yaml, "track_angular_jerk_noise")},
+        {rate("track_rotation_cv_to_ca", to_ca), rate("track_rotation_ca_to_cv", to_cv)}, true);
+    return {linear, angular, {yaml["track_adaptive_tau_ms"].as<double>() / 1000.0,
+                              yaml["track_adaptive_max_scale"].as<double>()}};
+}
+} // namespace
+
+Tracker::Tracker(const YAML::Node &yaml) : filter_(motion_filter(yaml))
+{
+    const auto positive = [&](const char *key) { return positive_value(yaml, key); };
     lateral_noise_ = positive("track_lateral_noise");
     depth_noise_ = positive("track_depth_noise");
     yaw_noise_ = positive("track_yaw_noise");
-    rotation_noise_ = positive("track_rotation_noise");
     radius_ = positive("armor_radius") / 1000.0;
     radius_tolerance_ = positive("armor_radius_tolerance") / 1000.0;
     geometry_sigma_ = positive("track_geometry_sigma_mm") / 1000.0;
@@ -75,12 +92,14 @@ Tracker::Tracker(const YAML::Node &yaml)
 
 Target Tracker::current() const
 {
-    const auto &x = estimate_.x;
-    const auto &P = estimate_.P;
+    const auto &estimate = filter_.estimate();
+    const auto &x = estimate.x;
+    const auto &P = estimate.P;
     Target target;
-    target.acceleration = estimate_.acceleration.head<3>();
-    target.alpha = estimate_.acceleration(3);
-    target.quality.ca_weight = ca_weight();
+    target.acceleration = estimate.acceleration.head<3>();
+    target.alpha = estimate.acceleration(3);
+    target.quality.ca_weight = filter_.linear_weight();
+    target.quality.angular_ca_weight = filter_.angular_weight();
     target.center = x.head<3>();
     target.velocity = x.segment<3>(3);
     target.theta = x(motion::Theta);
@@ -98,7 +117,7 @@ Target Tracker::current() const
                              quality.dy_sigma < geometry_ready_sigma_;
     quality.rotation_ready = quality.omega_sigma < rotation_ready_sigma_;
     quality.observed = stats_.accepted > 0;
-    quality.noise_scale = adaptive_.scale;
+    quality.noise_scale = filter_.noise_scale();
     quality.nis = stats_.max_nis;
     return target;
 }
@@ -129,11 +148,10 @@ std::optional<Target> Tracker::track(const std::vector<Armor> &armors, Time t)
     }
 
     const double dt = std::chrono::duration<double>(t - last_).count();
-    predict(dt);
+    filter_.predict(dt);
     last_ = t;
     const bool matched = associate(armors);
-    if (model_ == Model::Adaptive)
-        adaptive_.update(dt, stats_.nis_sum, stats_.accepted);
+    filter_.finish_frame(dt, stats_.nis_sum, stats_.accepted);
     if (matched)
     {
         const double unseen = std::chrono::duration<double>(t - last_seen_).count();
@@ -161,16 +179,6 @@ std::optional<Target> Tracker::track(const std::vector<Armor> &armors, Time t)
     else
         state_ = TrackState::TempLost;
     return current();
-}
-
-Eigen::Matrix4d Tracker::noise(const ArmorPose &armor) const
-{
-    Eigen::Matrix4d R = armor.covariance;
-    const Eigen::Vector3d ray = armor.ray();
-    R.diagonal().head<3>().array() += lateral_noise_;
-    R.topLeftCorner<3, 3>() += (depth_noise_ - lateral_noise_) * ray * ray.transpose();
-    R(3, 3) += yaw_noise_;
-    return R;
 }
 
 static bool usable(const ArmorPose &a)
@@ -202,9 +210,9 @@ void Tracker::anchor(const Armor &first)
 {
     stats_.accepted = 1;
     unit_ = first.unit;
-    estimate_ = {};
-    auto &x = estimate_.x;
-    auto &P = estimate_.P;
+    Estimate estimate;
+    auto &x = estimate.x;
+    auto &P = estimate.P;
     x(motion::Theta) = first.yaw;
     x(motion::R0) = x(motion::R1) = radius_;
     const double s = std::sin(first.yaw), c = std::cos(first.yaw);
@@ -228,7 +236,7 @@ void Tracker::anchor(const Armor &first)
     J(2, motion::R0) = -c;
     J(1, motion::Dy) = -Target::height_factor(0);
     P = J * P * J.transpose();
-    start_motion();
+    filter_.reset(estimate);
 }
 
 bool Tracker::associate(const std::vector<Armor> &armors)
@@ -276,7 +284,7 @@ bool Tracker::associate(const std::vector<Armor> &armors)
                 if ((delta - depth * ray).squaredNorm() / base + depth * depth / limit > 1)
                     return;
                 nearby = true;
-                const auto obs = observe(estimate_, pose, i);
+                const auto obs = observe(filter_.estimate(), pose, i);
                 const auto factor = obs.S.ldlt();
                 if (factor.info() != Eigen::Success || (factor.vectorD().array() <= 0).any())
                     return;
@@ -344,7 +352,11 @@ bool Tracker::associate(const std::vector<Armor> &armors)
         const auto &match = matches[i];
         if (!match.pose)
             continue;
-        if (update(*match.pose, i))
+        const auto correct_plate = [&](Estimate &state, double &log_likelihood)
+        {
+            return correct(state, *match.pose, i, log_likelihood);
+        };
+        if (filter_.update(correct_plate))
         {
             ++stats_.accepted;
             stats_.alternatives += match.pose != match.source;
@@ -355,75 +367,6 @@ bool Tracker::associate(const std::vector<Armor> &armors)
             ++stats_.rejected_update;
     }
     return stats_.accepted > 0;
-}
-
-Tracker::Observation Tracker::observe(const Estimate &estimate, const ArmorPose &armor, int i) const
-{
-    const auto &x = estimate.x;
-    const auto &P = estimate.P;
-    const double angle = x(motion::Theta) + i * plate_spacing();
-    const double s = std::sin(angle), c = std::cos(angle);
-    const int radius = motion::R0 + Target::group(i);
-    Eigen::Vector4d residual;
-    residual.head<3>() = armor.xyz - x.head<3>() -
-        Eigen::Vector3d(x(radius) * s, Target::height_factor(i) * x(motion::Dy), x(radius) * c);
-    residual(3) = std::remainder(armor.yaw - angle, 2 * pi);
-
-    Eigen::Matrix<double, 4, motion::StateSize> H;
-    H.setZero();
-    H.block<3, 3>(0, 0).setIdentity();
-    H(0, motion::Theta) = x(radius) * c;
-    H(2, motion::Theta) = -x(radius) * s;
-    H(3, motion::Theta) = 1.0;
-    H(0, radius) = s;
-    H(2, radius) = c;
-    H(1, motion::Dy) = Target::height_factor(i);
-
-    const Eigen::Matrix4d R = noise(armor);
-    const Eigen::Matrix4d S = H * P * H.transpose() + R;
-    return {residual, H, R, S};
-}
-
-bool Tracker::correct(Estimate &estimate, const ArmorPose &armor, int i, double &log_likelihood) const
-{
-    auto &x = estimate.x;
-    auto &P = estimate.P;
-    const auto [residual, H, R, S] = observe(estimate, armor, i);
-    const auto factor = S.ldlt();
-    if (factor.info() != Eigen::Success || (factor.vectorD().array() <= 0).any())
-        return false;
-    log_likelihood = -0.5 * (residual.dot(factor.solve(residual)) +
-                             factor.vectorD().array().log().sum());
-    if (!std::isfinite(log_likelihood))
-        return false;
-    const motion::Cross K = factor.solve(H * P).transpose();
-    const motion::State next = x + K * residual;
-    if (!next.allFinite() || std::abs(next(motion::R0) - radius_) > radius_tolerance_ ||
-        std::abs(next(motion::R1) - radius_) > radius_tolerance_ ||
-        std::abs(next(motion::Dy)) > max_dy_)
-        return false;
-
-    const motion::Covariance A = motion::Covariance::Identity() - K * H;
-    const motion::Covariance posterior = A * P * A.transpose() + K * R * K.transpose();
-    if (!posterior.allFinite())
-        return false;
-    if (has_acceleration())
-    {
-        // 观测不直接依赖加速度，额外四行增益来自交叉协方差。
-        const Eigen::Matrix4d gain = factor.solve(H * estimate.cross).transpose();
-        const Eigen::Vector4d acceleration = estimate.acceleration + gain * residual;
-        const Eigen::Matrix4d variance = estimate.variance - gain * S * gain.transpose();
-        const motion::Cross cross = A * estimate.cross;
-        if (!acceleration.allFinite() || !variance.allFinite() || !cross.allFinite() ||
-            (variance.diagonal().array() < 0).any())
-            return false;
-        estimate.acceleration = acceleration;
-        estimate.variance = (variance + variance.transpose()) * 0.5;
-        estimate.cross = cross;
-    }
-    x = next;
-    P = (posterior + posterior.transpose()) * 0.5;
-    return true;
 }
 
 } // namespace vision

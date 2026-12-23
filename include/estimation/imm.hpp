@@ -1,11 +1,25 @@
 #pragma once
 
-#include "motion/prediction.hpp"
+#include <array>
+#include <cmath>
+#include <vector>
+
+#include "motion/model.hpp"
 
 namespace vision::estimation
 {
 
-// CV 与 CA 的联合估计。两支共享观测，由调用方在副本上完成校正后一起提交。
+// 连续时间二状态转移率，单位 1/s。
+struct Transition
+{
+    Transition(double cv_to_ca, double ca_to_cv);
+    double stationary() const;
+    std::array<double, 2> probabilities(double dt) const;
+
+  private:
+    double cv_to_ca_, ca_to_cv_;
+};
+
 struct Imm
 {
     Imm(double cv_to_ca, double ca_to_cv); // 连续时间转移率，1/s
@@ -20,7 +34,64 @@ struct Imm
     motion::Estimate fused() const;
 
   private:
-    double cv_to_ca_, ca_to_cv_;
+    Transition transition_;
+};
+
+// 固定模型只有一个候选。IMM 当前使用 CV、CA 两个候选。
+struct AxisModels
+{
+    motion::Model fixed;
+    bool switching;
+    Transition transition;
+
+    std::size_t size() const { return switching ? 2 : 1; }
+    motion::Model model(std::size_t index) const;
+    double prior(std::size_t index) const;
+};
+
+// 每个分支保留完整的联合状态，构造时一次分配分支和校正工作区。
+class JointImm
+{
+  public:
+    JointImm(AxisModels linear, AxisModels angular, bool follow);
+    void reset(const motion::Estimate &initial, double linear_variance, double angular_variance);
+    void predict(double dt, motion::AxisNoise linear, motion::AxisNoise angular,
+                 double linear_scale, double angular_scale);
+
+    // 对同一观测逐支重新线性化，任一校正失败时保留所有先验。
+    template <typename Correct> bool update(Correct correct)
+    {
+        for (auto &b : branches_)
+        {
+            b.candidate = b.estimate;
+            if (!correct(b.candidate, b.score) || !std::isfinite(b.score))
+                return false;
+        }
+        return commit();
+    }
+
+    const motion::Estimate &estimate() const;
+    double linear_weight() const;
+    double angular_weight() const;
+
+  private:
+    struct Branch
+    {
+        motion::Model linear, angular;
+        double prior;
+        double weight = 0;
+        motion::Estimate estimate{}, candidate{};
+        double score = 0;
+    };
+
+    void interact(double dt);
+    bool commit();
+    void fuse();
+    double marginal(motion::Model Branch::*axis) const;
+
+    AxisModels linear_, angular_;
+    std::vector<Branch> branches_;
+    motion::Estimate fused_;
 };
 
 } // namespace vision::estimation

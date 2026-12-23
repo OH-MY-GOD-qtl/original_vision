@@ -131,6 +131,7 @@ int main(int argc, char *argv[])
             "\"predict/r0\":%.4f,\"predict/r1\":%.4f,\"predict/dy\":%.4f,"
             "\"predict/state\":%d,\"predict/unseen_ms\":%.1f,"
             "\"quality/noise_scale\":%.4f,\"quality/ca_weight\":%.4f,"
+            "\"quality/angular_ca_weight\":%.4f,"
             "\"quality/r0_sigma_m\":%.5f,\"quality/r1_sigma_m\":%.5f,\"quality/dy_sigma_m\":%.5f,"
             "\"quality/omega_sigma_rad_s\":%.5f,\"quality/geometry\":%d,\"quality/rotation\":%d,"
             "\"quality/observed\":%d,"
@@ -160,7 +161,7 @@ int main(int argc, char *argv[])
             tracked ? tracked->radii[0] : 0.0, tracked ? tracked->radii[1] : 0.0,
             tracked ? tracked->dy : 0.0, tracked ? static_cast<int>(tracked->state) : 0,
             tracked ? tracked->unseen_s * 1000 : 0.0,
-            quality.noise_scale, quality.ca_weight,
+            quality.noise_scale, quality.ca_weight, quality.angular_ca_weight,
             quality.radius_sigma[0], quality.radius_sigma[1], quality.dy_sigma, quality.omega_sigma,
             quality.geometry_ready, quality.rotation_ready, quality.observed,
             mode, cmd_yaw, cmd_pitch,

@@ -1,4 +1,4 @@
-// 独立构造各块板的真值，覆盖启动、稳态和运动突变。
+// 合成轨迹回归：启动、换板、周期变速与恢复、模型组合和 Adaptive 倍率。
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -165,7 +165,7 @@ void check_acceleration(const YAML::Node &config, const std::string &model,
         reference.emplace(*legacy);
     const bool follow = rotation == "follow";
     const int frames = follow ? 600 : 240;
-    double initial_weight = 0;
+    double initial_weight = 0, initial_angular = 0, max_change = 0;
     std::chrono::steady_clock::time_point start{};
     double sq = 0, min_weight = 1, max_weight = 0;
     for (int k = 0; k < frames; ++k)
@@ -189,8 +189,18 @@ void check_acceleration(const YAML::Node &config, const std::string &model,
             !std::isfinite(x->alpha) || !std::isfinite(x->quality.ca_weight))
             throw std::runtime_error("加速中断或模型状态无效");
         const double weight = x->quality.ca_weight;
+        const double angular = x->quality.angular_ca_weight;
+        if (!(angular >= 0 && angular <= 1) || (follow && angular != weight) ||
+            (rotation == "cv" && angular != 0) || (rotation == "ca" && angular != 1))
+            throw std::runtime_error("自转模型权重错误");
         if (k == 0)
+        {
             initial_weight = weight;
+            initial_angular = angular;
+            if (rotation == "imm" && std::abs(angular - 0.75) > 1e-12)
+                throw std::runtime_error("自转 IMM 未使用独立转移率");
+        }
+        max_change = std::max(max_change, std::abs(angular - initial_angular));
         if (reference && k < 120)
         {
             const auto old = reference->track({a}, time);
@@ -215,6 +225,7 @@ void check_acceleration(const YAML::Node &config, const std::string &model,
             const auto fresh = tracker.track({a}, time + reset_gap(config));
             if (!fresh || fresh->state != TrackState::Detecting || fresh->alpha != 0 ||
                 !fresh->acceleration.isZero(0) || fresh->quality.ca_weight != initial_weight ||
+                fresh->quality.angular_ca_weight != initial_angular ||
                 fresh->quality.noise_scale != 1)
                 throw std::runtime_error("重建后残留加速度、模型权重或噪声倍率");
         }
@@ -224,6 +235,8 @@ void check_acceleration(const YAML::Node &config, const std::string &model,
             (std::abs(x->alpha - 2) > 0.1 || std::abs(x->acceleration.x() - 0.8) > 0.05))
             throw std::runtime_error("加速度未收敛");
     }
+    if (rotation == "imm" && max_change < 1e-6)
+        throw std::runtime_error("自转 IMM 概率未响应观测");
     if (model == "imm" && !(0 < min_weight && min_weight < max_weight && max_weight < 1))
         throw std::runtime_error("混合概率异常");
     if (!follow)
@@ -259,7 +272,7 @@ void check_adaptive(const YAML::Node &config, const std::string &model)
         throw std::runtime_error("异常值放大了过程噪声");
     // 本帧没有校正，CV 角速度方差的增量应为 q·dt，仅 follow 继承上一帧倍率。
     const auto rotation = config["track_rotation_model"].as<std::string>();
-    if (model == "adaptive" && rotation != "ca")
+    if (model == "adaptive" && (rotation == "cv" || rotation == "follow"))
     {
         const double scale = rotation == "follow" ? hit->quality.noise_scale : 1.0;
         const double q = config["track_rotation_noise"].as<double>();
@@ -318,20 +331,81 @@ void check_rotation_prior(const YAML::Node &source)
         throw std::runtime_error("固定 CA 自转的两支未共享角加速度先验");
 }
 
+// 匀速平移叠加 1 Hz 变速自转，3 s 后恢复匀角速。两种模式共用观测和转移率。
+void check_periodic(const YAML::Node &source, const std::string &rotation)
+{
+    auto config = YAML::Clone(source);
+    config["track_motion_model"] = "imm";
+    config["track_rotation_model"] = rotation;
+    config.remove("track_rotation_cv_to_ca");
+    config.remove("track_rotation_ca_to_cv");
+    Tracker tracker(config);
+    const std::chrono::steady_clock::time_point start{};
+    double center_sq = 0, omega_sq = 0, gap = 0;
+    double peak = 0, recovery_peak = 0;
+    int count = 0;
+    for (int k = 0; k < 800; ++k)
+    {
+        const double t = 0.006 * k;
+        const double phase = 2 * pi * std::min(t, 3.0);
+        const double theta = 5 * t + (1 - std::cos(phase)) / pi;
+        const double yaw = pi + std::remainder(theta, plate_spacing());
+        const Eigen::Vector3d center(0.4 * t, 0, 3.2);
+        Armor a;
+        a.solved = true;
+        a.yaw = std::remainder(yaw, 2 * pi);
+        a.xyz = center + radius_m * Eigen::Vector3d(std::sin(yaw), 0, std::cos(yaw));
+        const auto x = tracker.track({a}, start + std::chrono::milliseconds(6 * k));
+        if (!x || !x->quality.observed || !x->center.allFinite() || !std::isfinite(x->omega))
+            throw std::runtime_error("周期变速轨迹中断或状态无效");
+        if (k < 100)
+            continue;
+        center_sq += (x->center - center).squaredNorm();
+        const double error = x->omega - (5 + 2 * std::sin(phase));
+        omega_sq += error * error;
+        peak = std::max(peak, std::abs(error));
+        if (t >= 3.6)
+            recovery_peak = std::max(recovery_peak, std::abs(error));
+        gap = std::max(gap, std::abs(x->quality.angular_ca_weight - x->quality.ca_weight));
+        ++count;
+    }
+    const double center_rmse = std::sqrt(center_sq / count);
+    const double omega_rmse = std::sqrt(omega_sq / count);
+    std::printf("periodic %s: center RMSE %.3f mm, omega RMSE %.3f rad/s, max gap %.5f\n",
+                rotation.c_str(), 1000 * center_rmse, omega_rmse, gap);
+    std::printf("omega peak %.5f, recovery peak %.5f rad/s\n", peak, recovery_peak);
+    // 仅用于该确定性轨迹。周期结束 0.6 s 后单独限制角速度误差峰值。
+    const bool follow = rotation == "follow";
+    if (center_rmse > 0.010 || omega_rmse > (follow ? 1.05 : 0.95) || peak > 1.8 ||
+        recovery_peak > (follow ? 0.07 : 0.02))
+        throw std::runtime_error("周期变速或恢复匀角速时的估计误差超限");
+    if (follow ? gap != 0 : gap < 1e-5)
+        throw std::runtime_error("周期变速下平移和自转权重未按配置分离");
+}
+
 void check_models(const YAML::Node &source)
 {
     check_rotation_prior(source);
+    check_periodic(source, "follow");
+    check_periodic(source, "imm");
     for (const std::string model : {"cv", "adaptive", "ca", "imm"})
     {
         // Node 拷贝会共享数据。先移除旧键再赋值，避免改动引用同一锚点的其他参数。
         auto legacy = YAML::Clone(source);
         legacy.remove("track_motion_model");
         legacy.remove("track_rotation_model");
+        legacy.remove("track_rotation_cv_to_ca");
+        legacy.remove("track_rotation_ca_to_cv");
         legacy["track_motion_model"] = model;
-        for (const std::string rotation : {"follow", "cv", "ca"})
+        for (const std::string rotation : {"follow", "cv", "ca", "imm"})
         {
             auto config = YAML::Clone(legacy);
             config["track_rotation_model"] = rotation;
+            if (rotation == "imm")
+            {
+                config["track_rotation_cv_to_ca"] = 3.0;
+                config["track_rotation_ca_to_cv"] = 1.0;
+            }
             const bool follow = rotation == "follow";
             std::printf("model=%s rotation=%s\n", model.c_str(), rotation.c_str());
             if (follow || model == "adaptive")

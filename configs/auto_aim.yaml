@@ -78,11 +78,13 @@ barrel_offset_mm: [0.0, 0.0]  # 枪管中心线与 z=0 平面交点的 [x, y]，
 
 # -- 运动模型 --
 track_motion_model: imm           # cv 匀速，adaptive 自适应，ca 匀加速，imm 两模型交互
-track_rotation_model: follow     # follow 跟随平移策略，cv 固定匀角速度，ca 固定匀角加速度
+track_rotation_model: imm         # imm 独立自转切换，follow 跟随平移，cv 匀角速，ca 匀角加速
 track_jerk_noise: 100.0          # CA 三轴白噪声加加速度谱密度，m²/s⁵
 track_angular_jerk_noise: 10.0   # CA 角加加速度谱密度，rad²/s⁵
 track_cv_to_ca: 1.0              # IMM 从 CV 到 CA 的转移率，1/s
 track_ca_to_cv: 3.0              # IMM 从 CA 到 CV 的转移率，1/s
+track_rotation_cv_to_ca: 1.0     # 自转 CV 到 CA 的转移率，1/s
+track_rotation_ca_to_cv: 3.0     # 自转 CA 到 CV 的转移率，1/s
 track_adaptive_tau_ms: 60.0      # 过程噪声倍率的平滑时间常数
 track_adaptive_max_scale: 3.0    # 只允许放大至此倍率
 

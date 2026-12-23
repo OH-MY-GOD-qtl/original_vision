@@ -8,9 +8,7 @@
 #include <Eigen/Core>
 
 #include "armor.hpp"
-#include "estimation/adaptive.hpp"
-#include "estimation/imm.hpp"
-#include "motion/prediction.hpp"
+#include "estimation/motion_filter.hpp"
 #include "target.hpp"
 
 namespace YAML
@@ -54,9 +52,6 @@ class Tracker
     using Time = std::chrono::steady_clock::time_point;
     using Estimate = motion::Estimate;
 
-    enum class Model { CV, Adaptive, CA, IMM };
-    enum class Rotation { Follow, CV, CA };
-
     struct Observation
     {
         Eigen::Vector4d residual;
@@ -66,21 +61,13 @@ class Tracker
     };
     Observation observe(const Estimate &estimate, const ArmorPose &armor, int i) const;
     bool correct(Estimate &estimate, const ArmorPose &armor, int i, double &log_likelihood) const;
-    bool angular_ca(Model branch) const;
-    bool has_acceleration() const;
-    double ca_weight() const;
-    void start_motion();
     bool initialize(const std::vector<Armor> &armors);
     void anchor(const Armor &first);
-    void predict(double dt);
     bool associate(const std::vector<Armor> &armors);
-    bool update(const ArmorPose &armor, int i);
     Eigen::Matrix4d noise(const ArmorPose &armor) const;
     Target current() const;
 
-    Estimate estimate_;
-    estimation::Imm imm_;
-    estimation::AdaptiveNoise adaptive_;
+    estimation::MotionFilter filter_;
     Time last_{};
     Time last_seen_{};
     TrackState state_ = TrackState::Lost;
@@ -88,15 +75,9 @@ class Tracker
     bool establishing_ = false; // 首次建轨需要独立的单帧解支持，遮挡后的重确认沿用已有板号
     int unit_ = 0;
 
-    Rotation rotation_ = Rotation::Follow;
-    double jerk_noise_;
-    double angular_jerk_noise_;
-    Model model_ = Model::CV;
-    double process_noise_;
     double lateral_noise_;
     double depth_noise_;
     double yaw_noise_;
-    double rotation_noise_;
     double radius_;
     double radius_tolerance_;
     double geometry_sigma_;

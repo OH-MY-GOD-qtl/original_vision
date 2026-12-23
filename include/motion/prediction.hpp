@@ -46,7 +46,7 @@ AxisStep singer_step(double dt, double tau, double q);
 // 三个平移轴共用 linear，自转用 angular。两部分同时传播，几何量恒定。
 void predict(Estimate &estimate, const AxisStep &linear, const AxisStep &angular);
 
-// Tracker 现有组合，平移和自转采用同一类运动假设。
+// 离线对照实验的快捷接口，平移和自转共用同一类运动方程。
 void predict_cv(Estimate &estimate, double dt, double linear_noise, double angular_noise);
 void predict_ca(Estimate &estimate, double dt, double linear_jerk, double angular_jerk);
 

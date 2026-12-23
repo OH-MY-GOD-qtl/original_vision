@@ -1,0 +1,67 @@
+# 跟踪回归固定输入。调整实机参数时只改 auto_aim.yaml。
+# 各用例在内存中覆盖所需字段，单位与生产配置一致。
+
+# 运动模型与估计策略
+track_motion_model: imm
+track_rotation_model: imm
+track_jerk_noise: 100.0
+track_angular_jerk_noise: 10.0
+track_cv_to_ca: 1.0
+track_ca_to_cv: 3.0
+track_rotation_cv_to_ca: 1.0
+track_rotation_ca_to_cv: 3.0
+track_adaptive_tau_ms: 60.0
+track_adaptive_max_scale: 3.0
+
+# 几何、过程和观测噪声
+armor_radius: 220.0
+armor_radius_tolerance: 150.0
+track_geometry_sigma_mm: 80.0
+track_max_dy_mm: 150.0
+track_process_noise: 20.0
+track_rotation_noise: 1.0
+track_lateral_noise: 0.01
+track_depth_noise: 0.01
+track_yaw_noise: 0.01
+
+# 关联、状态机与可信度
+track_max_distance_mm: 180.0
+track_max_depth_mm: 450.0
+track_max_nis: 13.28
+track_max_angle_deg: 35.0
+track_confirm_frames: 3
+track_max_lost_ms: 120.0
+track_reconfirm_ms: 80.0
+track_reconfirm_nis: 9.49
+track_geometry_ready_mm: 30.0
+track_rotation_ready_rad_s: 0.5
+
+# geometry 和 yaw_frame 使用的固定相机与解算参数
+camera_matrix: [1802.40827, 0, 715.107292, 0, 1801.58862, 503.263401, 0, 0, 1]
+distort_coeffs: [-0.0732808475, 0.134690223, -3.51150344e-05, 2.7287172e-05, 0]
+lightbar_length: 55
+lightbar_gap: 130
+armor_tilt_deg: 112
+solver_pitch_sigma_deg: 15.0
+solver_corner_sigma_px: 0.5
+solver_max_error_px: 5.0
+handeye_yaw_deg: 0.2765
+handeye_pitch_deg: -2.1007
+handeye_roll_deg: 0.9267
+handeye_offset_mm: [-42.588, 5.047, 160.411]
+pitch_axis_offset_mm: [0.0, 0.0, -49.559]
+
+# yaw_frame 和 tracker_regression 的联调用例
+barrel_length_mm: 180.0
+barrel_angles_deg: [-0.5, -1.0]
+barrel_offset_mm: [0.0, 0.0]
+lost_hold_ms: 100.0
+return_deg_per_s: 30.0
+latency_ms: 16.0
+fire_miss_mm: 60.0
+fire_delay_ms: 10.0
+fire_max_frame_gap_ms: 100.0
+fire_min_dist_mm: 500.0
+fire_max_dist_mm: 7000.0
+bullet_speed: 20.0
+gravity: 9.8

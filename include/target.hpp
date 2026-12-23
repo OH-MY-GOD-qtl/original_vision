@@ -24,8 +24,9 @@ struct TrackQuality
     std::array<double, 2> radius_sigma{}; // m
     double dy_sigma = 0.0;                // m
     double omega_sigma = 0.0;             // 滤波器估计的 omega 标准差，rad/s
-    double ca_weight = 0.0;             // 平移 CA 权重，固定自转模型时仍只描述平移
-    double noise_scale = 1.0;           // 下一帧平移噪声倍率，follow 时也用于自转
+    double ca_weight = 0.0;               // 平移 CA 权重，固定自转模型时仍只描述平移
+    double angular_ca_weight = 0.0;       // 自转 CA 边缘概率
+    double noise_scale = 1.0;             // 下一帧平移噪声倍率，follow 时也用于自转
     double nis = 0.0;                     // 本帧成功更新中的最大先验 NIS
     bool geometry_ready = false;
     bool rotation_ready = false;

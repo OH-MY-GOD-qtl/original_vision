@@ -53,20 +53,21 @@ foreach(module ${MODULES})
   target_link_libraries(${module} PUBLIC ${OpenCV_LIBS} Eigen3::Eigen PRIVATE yaml-cpp)
 endforeach()
 
-# 运动预测只依赖 Eigen，模型选择和多模型交互由 Tracker 管理。
+# 运动预测只依赖 Eigen，预测策略和多模型交互由 estimation 管理。
 add_library(motion STATIC src/motion/prediction.cpp src/motion/cv.cpp src/motion/ca.cpp src/motion/singer.cpp)
 target_include_directories(motion PUBLIC ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(motion PUBLIC Eigen3::Eigen)
 
 # 估计策略使用运动状态，无需相机、检测器或配置解析。
-add_library(estimation STATIC src/estimation/adaptive.cpp src/estimation/imm.cpp)
+add_library(estimation STATIC src/estimation/adaptive.cpp src/estimation/imm.cpp
+    src/estimation/motion_filter.cpp)
 target_link_libraries(estimation PUBLIC motion)
 target_link_libraries(tracker PUBLIC estimation)
 
 # 算法实现随所属模块编译，不额外暴露模块间依赖
 target_sources(detector PRIVATE src/lightbar_refine.cpp)
 target_sources(solver PRIVATE src/solver_fit.cpp)
-target_sources(tracker PRIVATE src/tracker_motion.cpp)
+target_sources(tracker PRIVATE src/tracker_observation.cpp)
 
 # 网络检测：YOLO 一条路，只有 detector 用得到
 add_library(yolo STATIC src/yolo.cpp)
@@ -147,14 +148,16 @@ if(BUILD_TESTING)
     ${CMAKE_SOURCE_DIR}/configs/auto_aim.yaml ${CMAKE_SOURCE_DIR}/configs/geometry_test.yaml
     ${CMAKE_CURRENT_BINARY_DIR}/barrel_test.yaml)
 
+  # 合成跟踪及上下游联调使用固定参数，避免生产调参改变回归基线。
+  set(TRACKER_FIXTURE ${CMAKE_SOURCE_DIR}/configs/tracker_test.yaml)
   add_executable(yaw_frame_test test/geometry/yaw_frame_test.cpp)
   target_link_libraries(yaw_frame_test PRIVATE solver tracker aimer yaml-cpp)
   add_test(NAME yaw_frame COMMAND yaw_frame_test
-    ${CMAKE_SOURCE_DIR}/configs/auto_aim.yaml ${CMAKE_SOURCE_DIR}/configs/geometry_test.yaml)
+    ${TRACKER_FIXTURE} ${CMAKE_SOURCE_DIR}/configs/geometry_test.yaml)
 
   add_executable(tracker_regression_test test/tracker/tracker_regression_test.cpp)
   target_link_libraries(tracker_regression_test PRIVATE tracker aimer yaml-cpp)
-  add_test(NAME tracker_regression COMMAND tracker_regression_test ${CMAKE_SOURCE_DIR}/configs/auto_aim.yaml)
+  add_test(NAME tracker_regression COMMAND tracker_regression_test ${TRACKER_FIXTURE})
 
   add_executable(estimation_test test/estimation/estimation_test.cpp)
   target_link_libraries(estimation_test PRIVATE estimation)
@@ -174,13 +177,13 @@ if(BUILD_TESTING)
 
   add_executable(tracker_motion_test test/tracker/tracker_motion_test.cpp)
   target_link_libraries(tracker_motion_test PRIVATE tracker statistics yaml-cpp)
-  add_test(NAME tracker_motion COMMAND tracker_motion_test ${CMAKE_SOURCE_DIR}/configs/auto_aim.yaml)
+  add_test(NAME tracker_motion COMMAND tracker_motion_test ${TRACKER_FIXTURE})
   add_test(NAME tracker_models COMMAND tracker_motion_test
-    ${CMAKE_SOURCE_DIR}/configs/auto_aim.yaml --models)
+    ${TRACKER_FIXTURE} --models)
 
   add_executable(geometry_test test/geometry/geometry_test.cpp)
   target_include_directories(geometry_test PRIVATE calibration/tracker)
   target_link_libraries(geometry_test PRIVATE detector solver tracker yaml-cpp statistics)
   add_test(NAME geometry COMMAND geometry_test
-    ${CMAKE_SOURCE_DIR}/configs/auto_aim.yaml ${CMAKE_SOURCE_DIR}/configs/geometry_test.yaml)
+    ${TRACKER_FIXTURE} ${CMAKE_SOURCE_DIR}/configs/geometry_test.yaml)
 endif()

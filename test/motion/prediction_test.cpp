@@ -1,4 +1,4 @@
-// 离线运动模型回归：检查均值、几何交叉协方差和不同步长下的传播一致性。
+// 离线预测回归：交叉协方差、分步传播、Singer 长步长与非法参数。
 #include <cmath>
 #include <limits>
 #include <stdexcept>
