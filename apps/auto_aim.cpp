@@ -1,4 +1,4 @@
-// 自动瞄准总链路：时间戳从相机一路传到跟踪，全程不用 now()
+// 解算、跟踪和瞄准共用图像的曝光中点时间戳。
 #include <string>
 
 #include "aimer.hpp"
@@ -23,19 +23,22 @@ int main(int, char **argv)
 
     for (;;)
     {
-        camera.read(frame); // 图像与曝光中点时刻绑在一起
-        gimbal.read(); // 取最新的姿态与弹速
+        camera.read(frame);
+        gimbal.read();
 
-        // 解算用拍照那一刻的姿态；aimer 仍取最新姿态，判的是此刻有没有对准
-        const auto attitude = gimbal.attitude_at(frame.timestamp);
-        solver.set_attitude(attitude.yaw, attitude.pitch);
+        // 用曝光时刻的姿态补偿相机运动。
+        const auto exposure_pose = gimbal.attitude_at(frame.timestamp);
+        solver.set_attitude(exposure_pose.yaw, exposure_pose.pitch);
 
         auto armors = detector.detect(frame.img);
         for (auto &armor : armors)
-            solver.solve(armor); // 失败时 solved 保持 false，tracker 会跳过
+            solver.solve(armor); // 跟踪器会跳过未解算成功的装甲板。
 
-        auto target = tracker.track(armors, frame.timestamp);
-        gimbal.send(aimer.aim(target, gimbal.bullet_speed(), gimbal.yaw(), gimbal.pitch(),
-                              frame.timestamp));
+        const auto target = tracker.track(armors, frame.timestamp);
+
+        // 对准判断使用本轮串口读取到的最新姿态。
+        const auto command =
+            aimer.aim(target, gimbal.bullet_speed(), gimbal.yaw(), gimbal.pitch(), frame.timestamp);
+        gimbal.send(command);
     }
 }

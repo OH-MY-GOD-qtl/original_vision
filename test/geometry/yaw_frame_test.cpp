@@ -35,42 +35,48 @@ void check_omega(const std::string &path, const Scenario &p, double radius, doub
 {
     Solver field(path), local(path);
     Tracker tracker(path);
-    const double small = reference_rate == 0 ? 0 : p.limit;
-    const Eigen::Vector3d forward = direction_of(small, 0);
-    const Eigen::Vector3d right = direction_of(small + pi / 2, 0);
+    const double initial_yaw = reference_rate == 0 ? 0 : p.limit;
+    const Eigen::Vector3d forward = direction_of(initial_yaw, 0);
+    const Eigen::Vector3d right = direction_of(initial_yaw + pi / 2, 0);
     for (int k = 0; k <= frames; ++k)
     {
         const double t = k * dt;
         const Eigen::Vector3d center = (p.distance + radius) * forward + lateral_speed * t * right;
-        const double normal = small + pi + spin * t;
-        const Eigen::Vector3d plate = center + radius * direction_of(normal, 0);
+        const double plate_yaw = initial_yaw + pi + spin * t;
+        const Eigen::Vector3d plate = center + radius * direction_of(plate_yaw, 0);
+
         // 跟随时让小 yaw 始终指向板心，验证视线转动不会混入板面自转。
-        const double big = reference_rate * t;
-        const double yaw = follow_plate ? angles_of(plate).x() - big : small;
-        field.set_attitude(big + yaw, 0);
-        local.set_attitude(yaw, 0);
-        Armor a;
-        a.corners = field.project(plate, normal);
-        local.solve(a);
-        if (follow_plate &&
-            !(a.solved && std::abs(std::remainder(a.yaw - normal + big, 2 * pi)) < 1e-4))
-            throw std::runtime_error("小 yaw 跟随时板面朝向补偿错误");
-        const auto target = tracker.track({a}, std::chrono::steady_clock::time_point{} + k * period);
+        const double big_yaw = reference_rate * t;
+        const double small_yaw = follow_plate ? angles_of(plate).x() - big_yaw : initial_yaw;
+        field.set_attitude(big_yaw + small_yaw, 0);
+        local.set_attitude(small_yaw, 0);
+        Armor armor;
+        armor.corners = field.project(plate, plate_yaw);
+        local.solve(armor);
+        if (follow_plate)
+        {
+            const double yaw_error = std::remainder(armor.yaw - plate_yaw + big_yaw, 2 * pi);
+            if (!armor.solved || !(std::abs(yaw_error) < 1e-4))
+                throw std::runtime_error("小 yaw 跟随时板面朝向补偿错误");
+        }
+
+        const auto stamp = std::chrono::steady_clock::time_point{} + k * period;
+        const auto target = tracker.track({armor}, stamp);
         if (!target || !target->quality.observed)
             throw std::runtime_error("角速度回放丢失观测");
-        if (k == frames)
-        {
-            const double expected = spin - reference_rate;
-            const double change = std::remainder(angles_of(plate).x() - reference_rate * t - small,
-                                                 2 * pi);
-            std::printf("%s spin %+.3f frame %+.3f rad/s, lateral %.2f m/s, "
-                        "bearing change %+.2f deg, "
-                        "omega %+.4f expected %+.3f rad/s\n", follow_plate ? "follow" : "fixed",
-                        spin, reference_rate, lateral_speed,
-                        change * rad2deg, target->omega, expected);
-            if (target->state != TrackState::Tracking || !(std::abs(target->omega - expected) < 0.02))
-                throw std::runtime_error("omega 与局部世界系中参考板的径向角变化率不符");
-        }
+        if (k != frames)
+            continue;
+
+        // 仅在末帧检查转速，给滤波器留出收敛时间。
+        const double expected = spin - reference_rate;
+        const double bearing_change =
+            std::remainder(angles_of(plate).x() - big_yaw - initial_yaw, 2 * pi);
+        std::printf("%s spin %+.3f frame %+.3f rad/s, lateral %.2f m/s, "
+                    "bearing change %+.2f deg, omega %+.4f expected %+.3f rad/s\n",
+                    follow_plate ? "follow" : "fixed", spin, reference_rate, lateral_speed,
+                    bearing_change * rad2deg, target->omega, expected);
+        if (target->state != TrackState::Tracking || !(std::abs(target->omega - expected) < 0.02))
+            throw std::runtime_error("omega 与局部世界系中参考板的径向角变化率不符");
     }
 }
 
