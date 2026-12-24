@@ -31,12 +31,11 @@ struct Scenario
 
 // 独立生成场地系中的圆心和板面法线。平移改变视线角，同向等速转动抵消相对自转。
 void check_omega(const std::string &path, const Scenario &p, double radius, double spin,
-                 double reference_rate, double lateral_speed)
+                 double reference_rate, double lateral_speed, bool follow_plate = false)
 {
     Solver field(path), local(path);
     Tracker tracker(path);
     const double small = reference_rate == 0 ? 0 : p.limit;
-    local.set_attitude(small, 0);
     const Eigen::Vector3d forward = direction_of(small, 0);
     const Eigen::Vector3d right = direction_of(small + pi / 2, 0);
     for (int k = 0; k <= frames; ++k)
@@ -45,10 +44,17 @@ void check_omega(const std::string &path, const Scenario &p, double radius, doub
         const Eigen::Vector3d center = (p.distance + radius) * forward + lateral_speed * t * right;
         const double normal = small + pi + spin * t;
         const Eigen::Vector3d plate = center + radius * direction_of(normal, 0);
-        field.set_attitude(reference_rate * t + small, 0);
+        // 跟随时让小 yaw 始终指向板心，验证视线转动不会混入板面自转。
+        const double big = reference_rate * t;
+        const double yaw = follow_plate ? angles_of(plate).x() - big : small;
+        field.set_attitude(big + yaw, 0);
+        local.set_attitude(yaw, 0);
         Armor a;
         a.corners = field.project(plate, normal);
         local.solve(a);
+        if (follow_plate &&
+            !(a.solved && std::abs(std::remainder(a.yaw - normal + big, 2 * pi)) < 1e-4))
+            throw std::runtime_error("小 yaw 跟随时板面朝向补偿错误");
         const auto target = tracker.track({a}, std::chrono::steady_clock::time_point{} + k * period);
         if (!target || !target->quality.observed)
             throw std::runtime_error("角速度回放丢失观测");
@@ -57,8 +63,10 @@ void check_omega(const std::string &path, const Scenario &p, double radius, doub
             const double expected = spin - reference_rate;
             const double change = std::remainder(angles_of(plate).x() - reference_rate * t - small,
                                                  2 * pi);
-            std::printf("spin %+.3f frame %+.3f rad/s, lateral %.2f m/s, bearing change %+.2f deg, "
-                        "omega %+.4f expected %+.3f rad/s\n", spin, reference_rate, lateral_speed,
+            std::printf("%s spin %+.3f frame %+.3f rad/s, lateral %.2f m/s, "
+                        "bearing change %+.2f deg, "
+                        "omega %+.4f expected %+.3f rad/s\n", follow_plate ? "follow" : "fixed",
+                        spin, reference_rate, lateral_speed,
                         change * rad2deg, target->omega, expected);
             if (target->state != TrackState::Tracking || !(std::abs(target->omega - expected) < 0.02))
                 throw std::runtime_error("omega 与局部世界系中参考板的径向角变化率不符");
@@ -157,6 +165,7 @@ int main(int argc, char **argv)
     check_omega(argv[1], p, radius, -p.rate, p.rate, 0);
     for (int side : {-1, 1})
     {
+        check_omega(argv[1], p, radius, side * p.rate, 0, 0, true);
         const auto held = replay(argv[1], p, side, false);
         const auto retracted = replay(argv[1], p, side, true);
         // 两条回放的视角和解算协方差不同，允许滤波后的指令相差 0.1°。
